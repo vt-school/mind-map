@@ -383,8 +383,9 @@ function placeSignature(): void {
   signatureBtn.setAttribute('aria-label', sign ? `Підпис роботи: ${sign}. Змінити` : 'Підписати роботу');
   const { x, y, k } = state.view;
   const left = 16;
-  const w = signatureBtn.offsetWidth;
-  const h = signatureBtn.offsetHeight;
+  const el = signEdit ? signatureInput : signatureBtn;
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
   const below = isNarrow()
     ? (!tools.hidden ? tools.offsetHeight : !itemTools.hidden ? itemTools.offsetHeight : 0)
     : statusEl.offsetHeight + 8; // над «Збережено на цьому пристрої»
@@ -402,8 +403,8 @@ function placeSignature(): void {
   let top = lowest;
   while (top > 8 && !free(top)) top -= 8;
   if (top <= 8) top = lowest; // місця немає ніде — лишаємо в кутку
-  signatureBtn.style.left = left + 'px';
-  signatureBtn.style.top = Math.round(top) + 'px';
+  el.style.left = left + 'px';
+  el.style.top = Math.round(top) + 'px';
 }
 
 const isNarrow = (): boolean => window.matchMedia('(max-width: 700px)').matches;
@@ -932,25 +933,43 @@ function placeItemTools(): void {
 
 // ---------- підпис роботи ----------
 
-const signatureDialog = $<HTMLDialogElement>('signature-dialog');
-const signatureText = $<HTMLInputElement>('signature-text');
+// підпис вписується на місці: кнопка в кутку стає полем
+const signatureInput = $<HTMLInputElement>('signature-input');
+let signEdit = false;
 let reopenShare = false;
 
 function openSignature(): void {
   finishEdit(true);
-  signatureText.value = state.root.signature ?? '';
-  signatureDialog.showModal();
-  signatureText.focus();
+  finishLabelEdit(true);
+  signEdit = true;
+  signatureInput.value = state.root.signature ?? '';
+  signatureInput.hidden = false;
+  signatureBtn.hidden = true;
+  placeSignature();
+  signatureInput.focus();
+  signatureInput.select();
 }
 
-$('signature-form').addEventListener('submit', () => {
+function finishSignature(commit: boolean): void {
+  if (!signEdit) return;
+  signEdit = false;
+  signatureInput.hidden = true;
+  signatureBtn.hidden = false;
   const before = state.root.signature ?? '';
-  const after = signatureText.value.replace(/\s+/g, ' ').trim();
-  if (after !== before) change(() => setSignature(state.root, after));
-  if (reopenShare) { reopenShare = false; setTimeout(() => void openShare(), 0); }
+  const after = signatureInput.value.replace(/\s+/g, ' ').trim();
+  if (commit && after !== before) change(() => setSignature(state.root, after));
+  else placeSignature();
+  svg.focus({ preventScroll: true });
+  // підписували з вікна «Поділитися» — повертаємося туди, вже з підписом
+  if (reopenShare) { reopenShare = false; if (commit) setTimeout(() => void openShare(), 0); }
+}
+
+signatureInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); finishSignature(true); }
+  else if (e.key === 'Escape') { e.preventDefault(); finishSignature(false); }
+  e.stopPropagation();
 });
-// закрили хрестиком — посилання не відкриваємо знову (після «Готово» прапорець уже знято)
-signatureDialog.addEventListener('close', () => { reopenShare = false; });
+signatureInput.addEventListener('blur', () => { if (signEdit) finishSignature(true); });
 
 function doAutoLayout(): void {
   finishEdit(true);
@@ -1418,7 +1437,7 @@ const actions: Record<string, () => void> = {
   'toggle-box': doToggleBox,
   'add-free': () => doAddFree(),
   signature: openSignature,
-  'share-sign': () => { reopenShare = true; shareDialog.close(); openSignature(); },
+  'share-sign': () => { shareDialog.close(); openSignature(); reopenShare = true; },
   'zoom-in': centerZoom(1.2),
   'zoom-out': centerZoom(1 / 1.2),
   'fmt-bold': () => doFormat('bold'),

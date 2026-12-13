@@ -121,7 +121,8 @@
     <button type="button" class="btn" id="link-cancel">Скасувати</button>
   </div>
 
-  <button type="button" class="signature" id="signature" aria-haspopup="dialog"></button>
+  <button type="button" class="signature" id="signature"></button>
+  <input class="signature-input" id="signature-input" maxlength="80" autocomplete="name" enterkeyhint="done" aria-label="Імʼя та клас" placeholder="Імʼя та клас, напр. Олена Коваль, 7-Б" hidden>
 
   <p class="status wide-only" id="status" role="status">Збережено на цьому пристрої</p>
 
@@ -179,19 +180,6 @@
   <p class="hint">Карти зберігаються лише в цьому браузері на цьому пристрої.</p>
   <ul class="maps-list" id="maps-list" aria-label="Список карт"></ul>
   <button type="button" class="btn primary" id="maps-new"><svg class="i"><use href="#i-new"/></svg>Нова карта</button>
-</dialog>
-
-<dialog id="signature-dialog" class="dialog" aria-labelledby="signature-title">
-  <div class="dialog-head">
-    <h2 id="signature-title">Підпис роботи</h2>
-    <button type="button" class="icon-btn plain" data-close aria-label="Закрити"><svg class="i"><use href="#i-close"/></svg></button>
-  </div>
-  <form method="dialog" id="signature-form">
-    <label for="signature-text">Імʼя та клас</label>
-    <input id="signature-text" maxlength="80" autocomplete="name" enterkeyhint="done" placeholder="Напр., Олена Коваль, 7-Б">
-    <p class="hint">Підпис видно під картою, на зображенні й у посиланні.</p>
-    <button type="submit" class="btn primary">Готово</button>
-  </form>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

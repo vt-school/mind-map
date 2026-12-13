@@ -34,10 +34,17 @@ const boxOf = async (page: Page, name: string) => {
 
 test('підпис роботи: під картою, на зображенні, у посиланні', async ({ page, isMobile }) => {
   await buildPlants(page);
-  await button(page, 'Підписати роботу').click();
-  const dialog = page.getByRole('dialog', { name: 'Підпис роботи' });
-  await dialog.getByLabel('Імʼя та клас').fill('Олена Коваль, 7-Б');
-  await dialog.getByRole('button', { name: 'Готово' }).click();
+  const btn = button(page, 'Підписати роботу');
+  const at = await btn.boundingBox();
+  await btn.click();
+  // поле стоїть на місці кнопки
+  const input = page.getByLabel('Імʼя та клас');
+  await expect(input).toBeFocused();
+  const field = await input.boundingBox();
+  expect(Math.abs((field?.x ?? 0) - (at?.x ?? 0))).toBeLessThan(2);
+  await input.fill('Олена Коваль, 7-Б');
+  await input.press('Enter');
+  await expect(input).toBeHidden();
   await expect(page.getByRole('button', { name: 'Підпис роботи: Олена Коваль, 7-Б. Змінити' })).toBeVisible();
   expect((await root(page)).signature).toBe('Олена Коваль, 7-Б');
 
@@ -50,6 +57,12 @@ test('підпис роботи: під картою, на зображенні,
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.getByRole('button', { name: /Підпис роботи: Олена Коваль/ })).toBeVisible();
+
+  // Escape — без змін
+  await page.getByRole('button', { name: /Підпис роботи: Олена Коваль/ }).click();
+  await page.getByLabel('Імʼя та клас').fill('інше');
+  await page.getByLabel('Імʼя та клас').press('Escape');
+  expect((await root(page)).signature).toBe('Олена Коваль, 7-Б');
 });
 
 test('підпис — у лівому нижньому куті екрана й не налазить на вузли', async ({ page }) => {
@@ -85,9 +98,9 @@ test('поділитися без підпису: нагадування й пі
   const share = page.getByRole('dialog', { name: 'Поділитися посиланням' });
   await expect(share.getByText('Робота не підписана')).toBeVisible();
   await share.getByRole('button', { name: 'Підписати роботу' }).click();
-  const sign = page.getByRole('dialog', { name: 'Підпис роботи' });
-  await sign.getByLabel('Імʼя та клас').fill('Іван, 6-А');
-  await sign.getByLabel('Імʼя та клас').press('Enter');
+  await expect(share).toBeHidden();
+  await page.getByLabel('Імʼя та клас').fill('Іван, 6-А');
+  await page.getByLabel('Імʼя та клас').press('Enter');
   // діалог поділитися відкривається знову — вже з підписаною картою
   await expect(share).toBeVisible();
   await expect(share.getByText('Робота не підписана')).toBeHidden();
