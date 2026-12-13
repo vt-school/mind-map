@@ -212,7 +212,7 @@ test('перетягнути на порожнє місце — вузол ст�
   expect(JSON.stringify(await decodeMap(url.split('#m=')[1]))).not.toContain('offset');
   await page.getByRole('dialog', { name: 'Поділитися посиланням' }).getByRole('button', { name: 'Закрити' }).click();
 
-  await fromMenu(page, isMobile, 'Розкласти автоматично');
+  await button(page, 'Розкласти автоматично').click();
   await fit(page);
   const back = await center(page, 'Будова');
   expect(back.y).toBeCloseTo(before.b.y, 0);
