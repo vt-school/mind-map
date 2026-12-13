@@ -6,10 +6,7 @@
 <title>Карта знань</title>
 <meta name="description" content="Простий редактор карт знань українською. Без реєстрації: карта зберігається на пристрої, ділитися можна посиланням або зображенням.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/noto-sans-cyrillic-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/noto-sans-cyrillic-700-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css">
-<script type="module" src="js/app.js"></script>
+<script type="module" src="/src/app.ts"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -44,7 +41,7 @@
   <svg id="canvas" class="canvas" tabindex="0" role="tree" aria-label="Карта знань" aria-describedby="keys-help">
     <g id="viewport"><g id="edges"></g><g id="nodes"></g></g>
   </svg>
-  <p id="keys-help" class="visually-hidden">Стрілки — перехід між вузлами. Tab — дочірній вузол, Enter — сусідній, F2 — змінити текст, Delete — видалити.</p>
+  <p id="keys-help" class="visually-hidden">Стрілки — перехід між вузлами. Tab — дочірній вузол, Enter — сусідній, F2 — змінити текст, Delete — видалити, Ctrl+B, Ctrl+I, Ctrl+U — жирний, курсив, підкреслений.</p>
 
   <div class="editor" id="editor" hidden>
     <label for="editor-text" class="visually-hidden">Текст вузла</label>
@@ -56,6 +53,14 @@
     <button type="button" class="tool accent" id="add-child" aria-label="Додати дочірній вузол" title="Додати дочірній вузол (Tab)"><svg class="i"><use href="#i-child"/></svg><span class="cap" aria-hidden="true">Дочірній</span></button>
     <button type="button" class="tool accent" id="add-sibling" aria-label="Додати сусідній вузол" title="Додати сусідній вузол (Enter)"><svg class="i"><use href="#i-sibling"/></svg><span class="cap" aria-hidden="true">Сусідній</span></button>
     <button type="button" class="tool" id="delete-node" aria-label="Видалити вузол" title="Видалити вузол (Delete)"><svg class="i"><use href="#i-trash"/></svg><span class="cap" aria-hidden="true">Видалити</span></button>
+    <div class="sep" aria-hidden="true"></div>
+    <div class="fmt" role="group" aria-label="Форматування тексту">
+      <button type="button" class="tool fmt-btn" id="fmt-bold" aria-label="Жирний" title="Жирний (Ctrl+B)" aria-pressed="false"><b aria-hidden="true">Ж</b></button>
+      <button type="button" class="tool fmt-btn" id="fmt-italic" aria-label="Курсив" title="Курсив (Ctrl+I)" aria-pressed="false"><i aria-hidden="true">К</i></button>
+      <button type="button" class="tool fmt-btn" id="fmt-underline" aria-label="Підкреслений" title="Підкреслений (Ctrl+U)" aria-pressed="false"><u aria-hidden="true">Ч</u></button>
+      <button type="button" class="tool fmt-btn" id="fmt-smaller" aria-label="Менший текст" title="Менший текст"><span aria-hidden="true" class="a-small">A−</span></button>
+      <button type="button" class="tool fmt-btn" id="fmt-bigger" aria-label="Більший текст" title="Більший текст"><span aria-hidden="true" class="a-big">A+</span></button>
+    </div>
     <div class="sep" aria-hidden="true"></div>
     <div class="swatches" id="swatches" role="group" aria-label="Колір вузла"></div>
   </div>

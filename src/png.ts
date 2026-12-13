@@ -1,17 +1,17 @@
 // PNG малюємо на canvas з моделі, а не знімком сторінки.
 
-import { layoutMap, edgePath, fontString, loadFonts } from './layout.js';
-import { PALETTE } from './model.js';
+import { layoutMap, edgePath, fontString, loadFonts, usesItalic } from './layout';
+import { PALETTE, type MapNode } from './model';
 
 const MARGIN = 40;
 const MAX_AREA = 16_000_000; // більшого canvas iPhone і iPad не створять
 
-export function nodeFill(node) {
+export function nodeFill(node: MapNode): string {
   return node.color == null ? '#ffffff' : PALETTE[node.color].fill;
 }
 
-export async function renderPng(root, { scale = 2 } = {}) {
-  await loadFonts();
+export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ blob: Blob; width: number; height: number }> {
+  await loadFonts(usesItalic(root));
   const { items, edges, bounds } = layoutMap(root);
   const w = bounds.w + MARGIN * 2;
   const h = bounds.h + MARGIN * 2;
@@ -21,6 +21,7 @@ export async function renderPng(root, { scale = 2 } = {}) {
   canvas.width = Math.ceil(w * k);
   canvas.height = Math.ceil(h * k);
   const g = canvas.getContext('2d');
+  if (!g) throw new Error('Canvas недоступний');
   g.scale(k, k);
   g.translate(MARGIN - bounds.x, MARGIN - bounds.y);
   g.fillStyle = '#ffffff';
@@ -51,20 +52,27 @@ export async function renderPng(root, { scale = 2 } = {}) {
     g.textBaseline = 'middle';
     const top = it.y + (it.h - it.lines.length * it.style.lineHeight) / 2;
     it.lines.forEach((line, i) => {
-      g.fillText(line, it.x + it.w / 2, top + it.style.lineHeight * (i + 0.5));
+      const cx = it.x + it.w / 2;
+      const cy = top + it.style.lineHeight * (i + 0.5);
+      g.fillText(line, cx, cy);
+      if (it.style.underline && line) {
+        const half = g.measureText(line).width / 2;
+        g.fillRect(cx - half, cy + it.style.size * 0.45, half * 2, Math.max(1, it.style.size / 14));
+      }
     });
   }
 
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('Не вдалося створити PNG');
   return { blob, width: canvas.width, height: canvas.height };
 }
 
-export function fileName(root) {
+export function fileName(root: MapNode): string {
   const base = root.text.trim().replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').replace(/\s+/g, ' ').slice(0, 60).trim();
   return (base || 'Карта знань') + '.png';
 }
 
-export async function downloadPng(root) {
+export async function downloadPng(root: MapNode): Promise<void> {
   const { blob } = await renderPng(root);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
