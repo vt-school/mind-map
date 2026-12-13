@@ -30,6 +30,25 @@ export async function addSibling(page: Page, text: string) {
   await typeText(page, text);
 }
 
+// На телефоні частина дій — у меню «Ще».
+export async function fromMenu(page: Page, isMobile: boolean, name: string) {
+  if (isMobile) {
+    await button(page, 'Ще').click();
+    await page.getByRole('dialog', { name: 'Ще' }).getByRole('button', { name: new RegExp('^' + name) }).click();
+  } else {
+    await button(page, name).click();
+  }
+}
+
+export const newMap = (page: Page, isMobile: boolean) => fromMenu(page, isMobile, 'Нова карта');
+
+export async function openMyMaps(page: Page, isMobile: boolean) {
+  await fromMenu(page, isMobile, 'Мої карти');
+  const dialog = page.getByRole('dialog', { name: 'Мої карти' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 export async function fit(page: Page) {
   await button(page, 'Показати всю карту').click();
 }
