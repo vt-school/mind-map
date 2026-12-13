@@ -1437,7 +1437,11 @@ const actions: Record<string, () => void> = {
   'toggle-box': doToggleBox,
   'add-free': () => doAddFree(),
   signature: openSignature,
-  'share-sign': () => { shareDialog.close(); openSignature(); reopenShare = true; },
+  // поле відкриваємо, коли вікно вже закрилося й повернуло фокус, — інакше воно одразу втратить фокус
+  'share-sign': () => {
+    shareDialog.close();
+    requestAnimationFrame(() => setTimeout(() => { openSignature(); reopenShare = true; }, 0));
+  },
   'zoom-in': centerZoom(1.2),
   'zoom-out': centerZoom(1 / 1.2),
   'fmt-bold': () => doFormat('bold'),
