@@ -373,8 +373,6 @@ export function linkPath(from: LayoutItem, to: LayoutItem) {
   return { x1: p1.x, y1: p1.y, cx, cy, x2: p2.x, y2: p2.y, lx, ly, angle, d: `M${p1.x} ${p1.y} Q${cx} ${cy} ${p2.x} ${p2.y}` };
 }
 
-export const LINK_COLOR = '#475569';
-
 /** Лінія гілки: колір гілки, товща ближче до центру. */
 export function edgeStyle(to: LayoutItem): { color: string; width: number } {
   const color = to.node.color == null ? '#9ca3af' : PALETTE[to.node.color].line;

@@ -324,19 +324,42 @@ function applyView(): void {
   $('zoom-level').textContent = Math.round(k * 100) + '%';
   placeSignature();
   placeTools();
+  if (isNarrow()) placeSignature(); // нижня панель могла зʼявитися чи зникнути
   placeEditor();
 }
 
-/** Підпис роботи — під картою; порожній — запрошення підписати. */
+/**
+ * Підпис роботи — у лівому нижньому куті екрана; порожній — запрошення підписати.
+ * Якщо там вузол, рамка чи підпис стрілки — піднімаємо підпис вище, на вільне місце.
+ */
 function placeSignature(): void {
   const sign = state.root.signature ?? '';
   signatureBtn.textContent = sign || '✎ Підписати роботу';
   signatureBtn.classList.toggle('empty', !sign);
   signatureBtn.setAttribute('aria-label', sign ? `Підпис роботи: ${sign}. Змінити` : 'Підписати роботу');
-  const b = state.layout.bounds;
   const { x, y, k } = state.view;
-  signatureBtn.style.left = Math.round(x + (b.x + b.w / 2) * k) + 'px';
-  signatureBtn.style.top = Math.round(y + (b.y + b.h) * k + 16) + 'px';
+  const left = 16;
+  const w = signatureBtn.offsetWidth;
+  const h = signatureBtn.offsetHeight;
+  const below = isNarrow()
+    ? (tools.hidden ? 0 : tools.offsetHeight)
+    : statusEl.offsetHeight + 8; // над «Збережено на цьому пристрої»
+  const lowest = stage.clientHeight - 16 - below - h;
+  const gap = 8;
+  const taken = state.layout.items.map((o) => ({ l: x + o.x * k, t: y + o.y * k, r: x + (o.x + o.w) * k, b: y + (o.y + o.h) * k }));
+  for (const f of state.layout.boxes) taken.push({ l: x + f.x * k, t: y + f.y * k, r: x + (f.x + f.w) * k, b: y + (f.y + f.h) * k });
+  const st = stage.getBoundingClientRect();
+  for (const el of linkLabelsG.children) {
+    const r = el.getBoundingClientRect();
+    taken.push({ l: r.left - st.left, t: r.top - st.top, r: r.right - st.left, b: r.bottom - st.top });
+  }
+  const free = (top: number) => !taken.some((o) =>
+    o.l < left + w + gap && o.r > left - gap && o.t < top + h + gap && o.b > top - gap);
+  let top = lowest;
+  while (top > 8 && !free(top)) top -= 8;
+  if (top <= 8) top = lowest; // місця немає ніде — лишаємо в кутку
+  signatureBtn.style.left = left + 'px';
+  signatureBtn.style.top = Math.round(top) + 'px';
 }
 
 const isNarrow = (): boolean => window.matchMedia('(max-width: 700px)').matches;
@@ -736,7 +759,7 @@ function doShift(delta: -1 | 1): void {
 async function doPng(): Promise<void> {
   finishEdit(true);
   try {
-    await downloadPng(state.root);
+    await downloadPng(state.root, document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
     toast('Зображення збережено');
   } catch (err) {
     console.error(err);
@@ -1382,6 +1405,30 @@ window.addEventListener('resize', () => {
   cancelAnimationFrame(resizeFrame);
   resizeFrame = requestAnimationFrame(applyView);
 });
+
+// ---------- тема ----------
+
+const THEME_KEY = 'mind-map:theme';
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+/** Вибір користувача (кнопка) важливіший за налаштування системи. */
+function applyTheme(): void {
+  let theme: string | null = null;
+  try { theme = localStorage.getItem(THEME_KEY); } catch { /* приватний режим */ }
+  if (theme !== 'dark' && theme !== 'light') theme = darkQuery.matches ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  const dark = theme === 'dark';
+  button('theme').setAttribute('aria-pressed', String(dark));
+  button('theme').title = dark ? 'Темна тема (увімкнено)' : 'Темна тема';
+}
+
+button('theme').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  try { localStorage.setItem(THEME_KEY, next); } catch { /* тема лише до перезавантаження */ }
+  applyTheme();
+});
+darkQuery.addEventListener('change', applyTheme);
+applyTheme();
 
 // ---------- старт ----------
 

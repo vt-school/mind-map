@@ -52,6 +52,33 @@ test('підпис роботи: під картою, на зображенні,
   await expect(page.getByRole('button', { name: /Підпис роботи: Олена Коваль/ })).toBeVisible();
 });
 
+test('підпис — у лівому нижньому куті екрана й не налазить на вузли', async ({ page }) => {
+  await buildPlants(page);
+  const sign = button(page, 'Підписати роботу');
+  const stage = await page.locator('#stage').boundingBox();
+  const at = await sign.boundingBox();
+  expect((at?.x ?? 0) - (stage?.x ?? 0)).toBeLessThan(24);
+  expect((stage?.y ?? 0) + (stage?.height ?? 0) - ((at?.y ?? 0) + (at?.height ?? 0))).toBeLessThan(240);
+
+  // тягнемо карту так, щоб центральний вузол опинився в лівому нижньому куті
+  await page.mouse.click(5, 300); // зняти виділення
+  const c = await boxOf(page, 'Рослини');
+  const from = { x: c.x + c.width + 120, y: c.y - 80 }; // порожнє місце
+  const target = { x: (stage?.x ?? 0) + 70, y: (stage?.y ?? 0) + (stage?.height ?? 0) - 90 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + target.x - (c.x + c.width / 2), from.y + target.y - (c.y + c.height / 2), { steps: 10 });
+  await page.mouse.up();
+  const sb = await sign.boundingBox();
+  for (const name of ['Рослини', 'Будова', 'Значення', 'корінь', 'листок', 'кисень']) {
+    const b = await node(page, name).locator('rect.box').boundingBox();
+    if (!b || !sb) continue;
+    const overlap = sb.x < b.x + b.width && sb.x + sb.width > b.x && sb.y < b.y + b.height && sb.y + sb.height > b.y;
+    expect(overlap, name).toBe(false);
+  }
+  expect((sb?.x ?? 0) - (stage?.x ?? 0)).toBeLessThan(24);
+});
+
 test('поділитися без підпису: нагадування й підпис просто з діалогу', async ({ page, isMobile }) => {
   await buildPlants(page);
   await fromMenu(page, isMobile, 'Поділитися посиланням');
@@ -306,4 +333,52 @@ test('PNG із рамкою, стрілкою й підписом малюєть
   await fromMenu(page, isMobile, 'Зберегти як зображення');
   const buf = await readFile(await (await download).path());
   expect(buf.subarray(1, 4).toString()).toBe('PNG');
+});
+
+// ---------- темна тема ----------
+
+test('темна тема: кнопка вмикає, вибір зберігається; без вибору — як у системі', async ({ page }) => {
+  const html = page.locator('html');
+  const theme = button(page, 'Темна тема');
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  await expect(theme).toHaveAttribute('aria-pressed', 'false');
+  await theme.click();
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await expect(theme).toHaveAttribute('aria-pressed', 'true');
+  const bg = await page.locator('#stage').evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg).toBe('rgb(11, 17, 32)');
+  await page.reload();
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await theme.click();
+  await expect(html).toHaveAttribute('data-theme', 'light');
+
+  // без власного вибору — за налаштуванням системи
+  await page.evaluate(() => localStorage.removeItem('mind-map:theme'));
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.reload();
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(html).toHaveAttribute('data-theme', 'light');
+});
+
+test('PNG у кольорах теми: у темній — темне тло', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  const corner = async () => {
+    const download = page.waitForEvent('download');
+    await fromMenu(page, isMobile, 'Зберегти як зображення');
+    const b64 = (await readFile(await (await download).path())).toString('base64');
+    return page.evaluate(async (data) => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + data;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = 4; c.height = 4;
+      const g = c.getContext('2d');
+      g?.drawImage(img, 0, 0);
+      return Array.from(g?.getImageData(1, 1, 1, 1).data ?? []).slice(0, 3);
+    }, b64);
+  };
+  expect(await corner()).toEqual([255, 255, 255]);
+  await button(page, 'Темна тема').click();
+  expect(await corner()).toEqual([11, 17, 32]);
 });
