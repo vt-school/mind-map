@@ -2,7 +2,7 @@
 // і ліворуч (бік зберігається в моделі), нащадки — далі від центру.
 // Ті самі розміри й рядки використовують і SVG, і PNG.
 
-import { isSide, defaultBold, countNodes, visibleAncestor, walk, frameMembers, PALETTE, type MapNode, type Side, type TextFormat } from './model';
+import { isSide, defaultBold, countNodes, visibleAncestor, walk, frameMembers, PALETTE, type MapNode, type Side, type TextFormat, type LinkDir } from './model';
 
 export const FONT_FAMILY = '"Noto Sans", sans-serif';
 const H_GAP = 56; // між рівнями
@@ -56,6 +56,7 @@ export interface LayoutLink {
   from: LayoutItem;
   to: LayoutItem;
   label: string;
+  dir: LinkDir | null;
 }
 
 export interface LayoutEdge {
@@ -341,7 +342,7 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
       const from = shown(n.id);
       const to = shown(l.to);
       if (!from || !to || from === to) continue;
-      links.push({ fromId: n.id, toId: l.to, from, to, label: l.label ?? '' });
+      links.push({ fromId: n.id, toId: l.to, from, to, label: l.label ?? '', dir: l.dir ?? null });
     }
   });
 

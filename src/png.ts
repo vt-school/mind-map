@@ -73,13 +73,17 @@ export async function renderPng(root: MapNode, { scale = 2, theme = 'light' as P
     g.quadraticCurveTo(p.cx, p.cy, p.x2, p.y2);
     g.stroke();
     g.setLineDash([]);
-    // наконечник
-    g.beginPath();
-    g.moveTo(p.x2, p.y2);
-    g.lineTo(p.x2 - 12 * Math.cos(p.angle - 0.45), p.y2 - 12 * Math.sin(p.angle - 0.45));
-    g.lineTo(p.x2 - 12 * Math.cos(p.angle + 0.45), p.y2 - 12 * Math.sin(p.angle + 0.45));
-    g.closePath();
-    g.fill();
+    // наконечники: за напрямком стрілки
+    const head = (x: number, y: number, angle: number) => {
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x - 12 * Math.cos(angle - 0.45), y - 12 * Math.sin(angle - 0.45));
+      g.lineTo(x - 12 * Math.cos(angle + 0.45), y - 12 * Math.sin(angle + 0.45));
+      g.closePath();
+      g.fill();
+    };
+    if (l.dir !== 'back' && l.dir !== 'none') head(p.x2, p.y2, p.angle);
+    if (l.dir === 'back' || l.dir === 'both') head(p.x1, p.y1, Math.atan2(p.y1 - p.cy, p.x1 - p.cx));
     if (l.label) labels.push({ text: l.label, x: p.lx, y: p.ly });
   }
 

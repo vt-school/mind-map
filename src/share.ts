@@ -11,7 +11,7 @@
 // Формат уже в обігу: змінюючи його, лишай читання старих посилань.
 
 import {
-  MAX_SPAN,
+  MAX_SPAN, LINK_DIRS,
   makeNode, isColor, isSide, cleanFormat, walk, pruneLinks, MAX_TEXT, MAX_LABEL, MAX_SIGNATURE, MAX_BOX_LABEL,
   type MapNode, type MapLink, type TextFormat,
 } from './model';
@@ -21,7 +21,7 @@ const VERSION = '1';
 /** Довше — попереджаємо, що месенджер може обрізати посилання. */
 export const LONG_LINK = 4000;
 
-type PackedLink = number | [number, string];
+type PackedLink = number | [number, string] | [number, string, number];
 type Packed = [
   text: string, color: number, children?: Packed[] | 0, side?: number, flags?: number,
   links?: PackedLink[] | 0, pos?: [number, number] | 0, signature?: string | 0, boxLabel?: string | 0, boxSpan?: number | 0,
@@ -57,9 +57,11 @@ function packTree(root: MapNode): Packed {
   function pack(node: MapNode, depth: number): Packed {
     const flags = packFormat(node.format) | (node.collapsed ? COLLAPSED : 0)
       | (node.boxed ? BOXED : 0) | (node.free ? FREE : 0);
-    const links: PackedLink[] = (node.links ?? []).flatMap((l) => {
+    const links: PackedLink[] = (node.links ?? []).flatMap((l): PackedLink[] => {
       const i = index.get(l.to);
       if (i === undefined) return [];
+      // напрямок — номер у LINK_DIRS + 1; без напрямку й підпису — просто номер вузла (як у старих посиланнях)
+      if (l.dir) return [[i, l.label ?? '', LINK_DIRS.indexOf(l.dir) + 1] as [number, string, number]];
       return [l.label ? [i, l.label] as [number, string] : i];
     });
     const arr: Packed = [
@@ -114,12 +116,14 @@ function unpackTree(data: unknown): MapNode {
   for (const [node, links] of pending) {
     const list: MapLink[] = [];
     for (const l of links) {
-      const [i, label] = Array.isArray(l) ? l : [l, ''];
+      const [i, label, dir] = Array.isArray(l) ? l : [l, '', 0];
       const target = Number.isInteger(i) ? nodes[i as number] : undefined;
       if (!target) continue;
       const link: MapLink = { to: target.id };
       const text = typeof label === 'string' ? label.trim().slice(0, MAX_LABEL) : '';
       if (text) link.label = text;
+      const d = Number.isInteger(dir) ? LINK_DIRS[(dir as number) - 1] : undefined;
+      if (d) link.dir = d;
       list.push(link);
     }
     if (list.length) node.links = list;

@@ -3,8 +3,8 @@ import {
   PALETTE, createMap, findNode, addChild, addSibling, removeNode,
   setText, setColor, setFormat, sanitize, countNodes, defaultBold, walk,
   toggleCollapsed, isInside, visibleAncestor, moveNode, shiftNode, offsetNode, hasOffsets, clearOffsets,
-  addFree, toggleBoxed, frameMembers, frameForSelection, setFrame, setBoxLabel, setSignature, addLink, setLinkLabel, removeLink, canCollapse,
-  type MapNode, type DropPosition, type Side,
+  addFree, toggleBoxed, frameMembers, frameForSelection, setFrame, setBoxLabel, setSignature, addLink, setLinkLabel, removeLink, setLinkDir, canCollapse, MAX_LABEL, MAX_BOX_LABEL,
+  type MapNode, type DropPosition, type Side, type LinkDir,
 } from './model';
 import {
   layoutMap, edgePath, edgeStyle, linkPath, foldCenter, FOLD_R, loadFonts, fontsReady, usesItalic,
@@ -46,6 +46,8 @@ const statusEl = $('status');
 
 type View = MindMapView;
 
+type Item = { kind: 'link'; from: string; to: string } | { kind: 'frame'; id: string };
+
 interface State {
   mapId: string;
   root: MapNode;
@@ -55,6 +57,10 @@ interface State {
   linking: string | null;
   /** Вибір вузлів для рамки (вузол разом з усією своєю гілкою). */
   group: string[] | null;
+  /** Вибрана стрілка чи рамка (тоді вузол не виділено). */
+  item: Item | null;
+  /** Підпис стрілки чи рамки редагується на місці. */
+  labelEdit: boolean;
   view: View;
   layout: MapLayout;
 }
@@ -66,6 +72,8 @@ const state: State = {
   editing: null,
   linking: null,
   group: null,
+  item: null,
+  labelEdit: false,
   view: { x: 0, y: 0, k: 1 },
   layout: { items: [], edges: [], boxes: [], links: [], bounds: { x: 0, y: 0, w: 0, h: 0 } },
 };
@@ -150,7 +158,7 @@ function svgEl<K extends keyof SVGElementTagNameMap>(name: K, attrs: Record<stri
 }
 
 function renderNode(it: LayoutItem, picked: Set<string>): SVGGElement {
-  const selected = it.node.id === state.selected && !state.group;
+  const selected = it.node.id === state.selected && !state.group && !state.item;
   const g = svgEl('g', {
     class: 'node' + (it.depth === 0 ? ' root' : '') + (selected ? ' selected' : '') + (picked.has(it.node.id) ? ' picked' : ''),
     id: 'node-' + it.node.id,
@@ -235,7 +243,8 @@ function renderFrames(): void {
   const shapes: SVGElement[] = [];
   frameLabels.length = 0;
   for (const b of state.layout.boxes) {
-    shapes.push(svgEl('rect', { class: 'frame', 'data-frame': b.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 18, stroke: b.color }));
+    const on = state.item?.kind === 'frame' && state.item.id === b.id;
+    shapes.push(svgEl('rect', { class: 'frame' + (on ? ' selected' : ''), 'data-frame': b.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 18, stroke: b.color }));
     // лінію рамки можна торкнути — відкриється підпис рамки
     shapes.push(svgEl('rect', {
       class: 'frame-hit', 'data-frame-hit': b.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 18,
@@ -260,12 +269,17 @@ function renderLinks(): void {
     const p = linkPath(l.from, l.to);
     const key = l.fromId + '|' + l.toId;
     const name = linkName(l.fromId, l.toId) + (l.label ? ` (${l.label})` : '');
-    lines.push(svgEl('path', { class: 'link', 'data-link': key, d: p.d, 'marker-end': 'url(#arrow-head)' }));
+    const on = state.item?.kind === 'link' && state.item.from === l.fromId && state.item.to === l.toId;
+    const line = svgEl('path', { class: 'link' + (on ? ' selected' : ''), 'data-link': key, d: p.d });
+    // наконечники за напрямком: немає — до цілі; back — до початку; both — обидва; none — лінія
+    if (l.dir !== 'back' && l.dir !== 'none') line.setAttribute('marker-end', 'url(#arrow-head)');
+    if (l.dir === 'back' || l.dir === 'both') line.setAttribute('marker-start', 'url(#arrow-head)');
+    lines.push(line);
     // широка невидима смуга — щоб у стрілку легко влучити пальцем
     const hit = svgEl('path', { class: 'link-hit', d: p.d, 'data-link': key, role: 'button', 'aria-label': name });
     lines.push(hit);
     if (l.label) {
-      const g = svgEl('g', { class: 'link-label', 'data-link': key });
+      const g = svgEl('g', { class: 'link-label' + (on ? ' selected' : ''), 'data-link': key });
       const w = Math.max(24, l.label.length * 7.6 + 14);
       g.append(svgEl('rect', { x: p.lx - w / 2, y: p.ly - 11, width: w, height: 22, rx: 6 }));
       const t = svgEl('text', { x: p.lx, y: p.ly, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
@@ -305,6 +319,7 @@ function render(): void {
   }
   // виділений вузол сховався в згорнуту гілку — виділяємо найближчий видимий
   if (state.selected && findNode(state.root, state.selected)) state.selected = visibleAncestor(state.root, state.selected);
+  if (state.item && !itemExists(state.item)) { state.item = null; state.labelEdit = false; }
   state.layout = layoutMap(state.root);
   const { items, edges } = state.layout;
   edgesG.replaceChildren(...edges.map((e) => {
@@ -351,8 +366,10 @@ function applyView(): void {
   $('zoom-level').textContent = Math.round(k * 100) + '%';
   placeSignature();
   placeTools();
+  placeItemTools();
   if (isNarrow()) placeSignature(); // нижня панель могла зʼявитися чи зникнути
   placeEditor();
+  placeLabelEditor();
 }
 
 /**
@@ -369,7 +386,7 @@ function placeSignature(): void {
   const w = signatureBtn.offsetWidth;
   const h = signatureBtn.offsetHeight;
   const below = isNarrow()
-    ? (tools.hidden ? 0 : tools.offsetHeight)
+    ? (!tools.hidden ? tools.offsetHeight : !itemTools.hidden ? itemTools.offsetHeight : 0)
     : statusEl.offsetHeight + 8; // над «Збережено на цьому пристрої»
   const lowest = stage.clientHeight - 16 - below - h;
   const gap = 8;
@@ -393,10 +410,12 @@ const isNarrow = (): boolean => window.matchMedia('(max-width: 700px)').matches;
 
 // Дії з вузлом: на компʼютері — біля вузла, на телефоні — нижня панель (CSS).
 function placeTools(): void {
-  const node = state.selected && !state.editing && !state.linking && !state.group && gesture?.type !== 'drag'
+  const node = state.selected && !state.editing && !state.linking && !state.group && !state.item && gesture?.type !== 'drag'
     ? findNode(state.root, state.selected) : null;
   tools.hidden = !node;
-  stage.style.setProperty('--tools-h', node && isNarrow() ? tools.offsetHeight + 'px' : '0px');
+  const bar = node ? tools : state.item && !state.labelEdit ? itemTools : null;
+  if (bar === itemTools) itemTools.hidden = false;
+  stage.style.setProperty('--tools-h', bar && isNarrow() ? bar.offsetHeight + 'px' : '0px');
   if (!node) return;
 
   const isRoot = node === state.root;
@@ -459,6 +478,8 @@ function placeTools(): void {
 // ---------- виділення й редагування ----------
 
 function select(id: string | null): void {
+  finishLabelEdit(true);
+  state.item = null;
   state.selected = id;
   render();
 }
@@ -628,13 +649,14 @@ function doToggleBox(): void {
   const id = state.selected;
   if (!id || id === state.root.id) return;
   finishEdit(true);
-  if (findNode(state.root, id)?.boxed) { openFrameDialog(id); return; }
+  if (findNode(state.root, id)?.boxed) { selectItem({ kind: 'frame', id }); return; }
   startGroup([id]);
 }
 
 function startGroup(ids: string[]): void {
   finishEdit(true);
   state.linking = null;
+  state.item = null;
   state.group = ids.filter((id) => id !== state.root.id);
   render();
 }
@@ -664,37 +686,9 @@ function finishGroup(): void {
   state.group = null;
   state.selected = frame.first;
   change(() => setFrame(state.root, frame.first, frame.span));
-  openFrameDialog(frame.first);
+  selectItem({ kind: 'frame', id: frame.first });
+  startLabelEdit();
 }
-
-const frameDialog = $<HTMLDialogElement>('frame-dialog');
-const frameLabel = $<HTMLInputElement>('frame-label');
-let frameEdit: string | null = null;
-
-function openFrameDialog(id: string): void {
-  const node = findNode(state.root, id);
-  if (!node?.boxed) return;
-  finishEdit(true);
-  frameEdit = id;
-  frameLabel.value = node.boxLabel ?? '';
-  frameDialog.showModal();
-  frameLabel.focus();
-}
-
-$('frame-form').addEventListener('submit', () => {
-  const id = frameEdit;
-  const node = id ? findNode(state.root, id) : null;
-  if (!id || !node) return;
-  if (frameLabel.value.replace(/\s+/g, ' ').trim() !== (node.boxLabel ?? '')) change(() => setBoxLabel(state.root, id, frameLabel.value));
-});
-
-button('frame-remove').addEventListener('click', () => {
-  const id = frameEdit;
-  frameDialog.close();
-  if (!id || !findNode(state.root, id)?.boxed) return;
-  change(() => toggleBoxed(state.root, id));
-  toast('Рамку прибрано. Повернути — «Скасувати».');
-});
 
 // ---------- окремі вузли ----------
 
@@ -732,6 +726,7 @@ function startLinking(): void {
   const id = state.selected;
   if (!id) return;
   finishEdit(true);
+  state.item = null;
   state.linking = id;
   render();
 }
@@ -747,44 +742,193 @@ function finishLinking(targetId: string): void {
   state.linking = null;
   if (!from || from === targetId) { render(); return; }
   if (tryChange((root) => addLink(root, from, targetId))) {
-    state.selected = targetId;
-    render();
-    openLinkDialog(from, targetId);
+    selectItem({ kind: 'link', from, to: targetId });
+    startLabelEdit();
   } else {
     render();
     toast('Така стрілка вже є');
   }
 }
 
-const linkDialog = $<HTMLDialogElement>('link-dialog');
-const linkLabel = $<HTMLInputElement>('link-label');
-let linkEdit: { from: string; to: string } | null = null;
+// ---------- вибрана стрілка чи рамка: меню й підпис на місці ----------
 
-function openLinkDialog(from: string, to: string): void {
-  const link = findNode(state.root, from)?.links?.find((l) => l.to === to);
-  if (!link) return;
-  finishEdit(true);
-  linkEdit = { from, to };
-  $('link-ends').textContent = linkName(from, to);
-  linkLabel.value = link.label ?? '';
-  linkDialog.showModal();
-  linkLabel.focus();
+const itemTools = $('item-tools');
+const labelEditor = $('label-editor');
+const labelInput = $<HTMLInputElement>('label-input');
+
+function itemExists(it: Item): boolean {
+  if (it.kind === 'frame') return Boolean(findNode(state.root, it.id)?.boxed);
+  return Boolean(findNode(state.root, it.from)?.links?.some((l) => l.to === it.to));
 }
 
-$('link-form').addEventListener('submit', () => {
-  const ed = linkEdit;
-  if (!ed) return;
-  const current = findNode(state.root, ed.from)?.links?.find((l) => l.to === ed.to)?.label ?? '';
-  if (linkLabel.value.trim() !== current) change(() => setLinkLabel(state.root, ed.from, ed.to, linkLabel.value));
-});
+function sameItem(a: Item | null, b: Item): boolean {
+  if (!a) return false;
+  if (a.kind === 'frame' && b.kind === 'frame') return a.id === b.id;
+  if (a.kind === 'link' && b.kind === 'link') return a.from === b.from && a.to === b.to;
+  return false;
+}
 
-button('link-delete').addEventListener('click', () => {
-  const ed = linkEdit;
-  linkDialog.close();
-  if (!ed) return;
-  change(() => removeLink(state.root, ed.from, ed.to));
-  toast('Стрілку видалено. Повернути — «Скасувати».');
+function selectItem(it: Item | null): void {
+  finishEdit(true);
+  finishLabelEdit(true);
+  state.item = it;
+  if (it) state.selected = null;
+  render();
+}
+
+// дотик до стрілки чи рамки: перший — вибір і меню, повторний — підпис
+function tapItem(it: Item): void {
+  if (sameItem(state.item, it)) { startLabelEdit(); return; }
+  selectItem(it);
+}
+
+function currentLabel(it: Item): string {
+  if (it.kind === 'frame') return findNode(state.root, it.id)?.boxLabel ?? '';
+  return findNode(state.root, it.from)?.links?.find((l) => l.to === it.to)?.label ?? '';
+}
+
+/** Точка підпису на екрані: у стрілки — середина, у рамки — лівий верхній кут. */
+function itemAnchor(it: Item): Point | null {
+  const { x, y, k } = state.view;
+  if (it.kind === 'frame') {
+    const b = state.layout.boxes.find((f) => f.id === it.id);
+    return b ? { x: x + (b.x + 22) * k, y: y + b.y * k } : null;
+  }
+  const l = state.layout.links.find((o) => o.fromId === it.from && o.toId === it.to);
+  if (!l) return null;
+  const p = linkPath(l.from, l.to);
+  return { x: x + p.lx * k, y: y + p.ly * k };
+}
+
+function startLabelEdit(): void {
+  const it = state.item;
+  if (!it) return;
+  finishEdit(true);
+  state.labelEdit = true;
+  const what = it.kind === 'frame' ? 'Підпис рамки' : 'Підпис стрілки';
+  labelInput.value = currentLabel(it);
+  labelInput.placeholder = what;
+  labelInput.setAttribute('aria-label', what);
+  labelInput.maxLength = it.kind === 'frame' ? MAX_BOX_LABEL : MAX_LABEL;
+  labelEditor.hidden = false;
+  render();
+  labelInput.focus({ preventScroll: true });
+  labelInput.select();
+}
+
+function placeLabelEditor(): void {
+  const it = state.item;
+  if (!state.labelEdit || !it) { labelEditor.hidden = true; return; }
+  const at = itemAnchor(it);
+  if (!at) return;
+  labelEditor.hidden = false;
+  const w = labelEditor.offsetWidth;
+  const h = labelEditor.offsetHeight;
+  // у рамки поле стоїть там, де підпис (зліва вгорі), у стрілки — по центру
+  const left = it.kind === 'frame' ? at.x - 12 : at.x - w / 2;
+  labelEditor.style.left = Math.round(Math.min(Math.max(8, left), stage.clientWidth - w - 8)) + 'px';
+  labelEditor.style.top = Math.round(Math.min(Math.max(8, at.y - h / 2), stage.clientHeight - h - 8)) + 'px';
+}
+
+function finishLabelEdit(commit: boolean): void {
+  if (!state.labelEdit) return;
+  state.labelEdit = false;
+  labelEditor.hidden = true;
+  const it = state.item;
+  const text = labelInput.value.replace(/\s+/g, ' ').trim();
+  if (commit && it && itemExists(it) && text !== currentLabel(it)) {
+    change(() => {
+      if (it.kind === 'frame') setBoxLabel(state.root, it.id, text);
+      else setLinkLabel(state.root, it.from, it.to, text);
+    });
+  } else {
+    render();
+  }
+  svg.focus({ preventScroll: true });
+}
+
+labelInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); finishLabelEdit(true); }
+  else if (e.key === 'Escape') { e.preventDefault(); finishLabelEdit(false); }
+  e.stopPropagation();
 });
+labelInput.addEventListener('blur', () => { if (state.labelEdit) finishLabelEdit(true); });
+
+function deleteItem(): void {
+  const it = state.item;
+  if (!it) return;
+  finishLabelEdit(false);
+  state.item = null;
+  if (it.kind === 'frame') {
+    change(() => toggleBoxed(state.root, it.id));
+    toast('Рамку прибрано. Повернути — «Скасувати».');
+  } else {
+    change(() => removeLink(state.root, it.from, it.to));
+    toast('Стрілку видалено. Повернути — «Скасувати».');
+  }
+}
+
+function linkDir(it: Item): LinkDir | null {
+  if (it.kind !== 'link') return null;
+  return findNode(state.root, it.from)?.links?.find((l) => l.to === it.to)?.dir ?? null;
+}
+
+function setDir(dir: LinkDir | null): void {
+  const it = state.item;
+  if (it?.kind !== 'link' || linkDir(it) === dir) return;
+  change(() => setLinkDir(state.root, it.from, it.to, dir));
+}
+
+for (const b of itemTools.querySelectorAll<HTMLButtonElement>('[data-dir]')) {
+  b.addEventListener('click', () => setDir((b.dataset.dir || null) as LinkDir | null));
+}
+
+// Меню стрілки чи рамки: на компʼютері — під підписом, на телефоні — нижня панель.
+function placeItemTools(): void {
+  const it = state.item;
+  itemTools.hidden = !it || state.labelEdit || gesture?.type === 'drag';
+  if (!it || itemTools.hidden) return;
+  const isLink = it.kind === 'link';
+  itemTools.setAttribute('aria-label', isLink ? 'Дії зі стрілкою' : 'Дії з рамкою');
+  $('link-dirs').hidden = !isLink;
+  const del = button('item-delete');
+  del.setAttribute('aria-label', isLink ? 'Видалити стрілку' : 'Прибрати рамку');
+  del.title = isLink ? 'Видалити стрілку (Delete)' : 'Прибрати рамку (Delete)';
+  const cap = del.querySelector<HTMLElement>('.cap');
+  if (cap) cap.textContent = isLink ? 'Видалити' : 'Прибрати';
+  const dir = linkDir(it) ?? '';
+  for (const b of itemTools.querySelectorAll<HTMLButtonElement>('[data-dir]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.dir === dir));
+  }
+  if (isNarrow()) { itemTools.style.left = ''; itemTools.style.top = ''; return; }
+  const { x, y, k } = state.view;
+  const tw = itemTools.offsetWidth;
+  const th = itemTools.offsetHeight;
+  const sw = stage.clientWidth;
+  const sh = stage.clientHeight;
+  // у стрілки — під підписом чи над ним; у рамки — над рамкою чи під нею (не всередині, де вузли)
+  let cx: number; let above: number; let below: number;
+  if (it.kind === 'frame') {
+    const b = state.layout.boxes.find((f) => f.id === it.id);
+    if (!b) return;
+    cx = x + (b.x + b.w / 2) * k;
+    above = y + b.y * k - th - 22;
+    below = y + (b.y + b.h) * k + 12;
+  } else {
+    const at = itemAnchor(it);
+    if (!at) return;
+    cx = at.x;
+    above = at.y - th - 20;
+    below = at.y + 20;
+  }
+  const left = Math.min(Math.max(8, cx - tw / 2), sw - tw - 8);
+  const nodes = state.layout.items.map((o) => ({ l: x + o.x * k, t: y + o.y * k, r: x + (o.x + o.w) * k, b: y + (o.y + o.h) * k }));
+  const covered = (top: number) => nodes.filter((o) => o.l < left + tw && o.r > left && o.t < top + th && o.b > top).length;
+  const fits = (top: number) => top >= 8 && top + th <= sh - 72;
+  const best = [below, above].filter(fits).sort((a, c) => covered(a) - covered(c))[0];
+  itemTools.style.left = Math.round(left) + 'px';
+  itemTools.style.top = Math.round(best ?? Math.min(Math.max(8, below), sh - th - 8)) + 'px';
+}
 
 // ---------- підпис роботи ----------
 
@@ -961,8 +1105,8 @@ function endPointer(e: PointerEvent): void {
       render();
     } else if (gesture.linkKey && !state.linking) {
       const [from, to] = gesture.linkKey.split('|');
-      openLinkDialog(from, to);
-    } else if (gesture.frameId && !state.linking) openFrameDialog(gesture.frameId);
+      tapItem({ kind: 'link', from, to });
+    } else if (gesture.frameId && !state.linking) tapItem({ kind: 'frame', id: gesture.frameId });
     else onTap(gesture.nodeId, gesture.start);
   }
   if (pointers.size === 0) gesture = null;
@@ -1182,6 +1326,11 @@ document.addEventListener('keydown', (e) => {
 
   if (state.linking && e.key === 'Escape') { e.preventDefault(); cancelLinking(); return; }
   if (state.group && e.key === 'Escape') { e.preventDefault(); cancelGroup(); return; }
+  if (state.item && e.target === svg) {
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteItem(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); selectItem(null); return; }
+    if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); startLabelEdit(); return; }
+  }
   if (state.group && e.key === 'Enter' && e.target === svg) { e.preventDefault(); finishGroup(); return; }
   if (e.target !== svg) return;
   if (!state.selected && NODE_KEYS.includes(e.key)) {
@@ -1262,6 +1411,8 @@ const actions: Record<string, () => void> = {
   'auto-layout': doAutoLayout,
   'add-link': startLinking,
   'link-cancel': cancelLinking,
+  'item-label': startLabelEdit,
+  'item-delete': deleteItem,
   'group-frame': finishGroup,
   'group-cancel': cancelGroup,
   'toggle-box': doToggleBox,

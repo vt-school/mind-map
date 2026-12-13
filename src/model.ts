@@ -44,9 +44,14 @@ export interface MapNode {
   signature?: string;
 }
 
+/** Напрямок стрілки: немає — від вузла до цілі; back — назад; both — в обидва боки; none — лінія. */
+export type LinkDir = 'back' | 'both' | 'none';
+export const LINK_DIRS: readonly LinkDir[] = ['back', 'both', 'none'];
+
 export interface MapLink {
   to: string;
   label?: string;
+  dir?: LinkDir;
 }
 
 export const MAX_LABEL = 60;
@@ -301,6 +306,13 @@ export function setLinkLabel(root: MapNode, from: string, to: string, label: str
   else delete link.label;
 }
 
+export function setLinkDir(root: MapNode, from: string, to: string, dir: LinkDir | null): void {
+  const link = findNode(root, from)?.links?.find((l) => l.to === to);
+  if (!link) return;
+  if (dir) link.dir = dir;
+  else delete link.dir;
+}
+
 export function removeLink(root: MapNode, from: string, to: string): void {
   const node = findNode(root, from);
   if (!node?.links) return;
@@ -504,6 +516,7 @@ export function sanitize(raw: unknown, depth = 0): MapNode {
         const link: MapLink = { to: l.to as string };
         const label = typeof l.label === 'string' ? l.label.trim().slice(0, MAX_LABEL) : '';
         if (label) link.label = label;
+        if (LINK_DIRS.includes(l.dir as LinkDir)) link.dir = l.dir as LinkDir;
         return link;
       });
     if (links.length) node.links = links;
