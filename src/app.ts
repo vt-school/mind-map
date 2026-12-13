@@ -380,28 +380,14 @@ function placeSignature(): void {
   signatureBtn.textContent = sign || '✎ Підписати роботу';
   signatureBtn.classList.toggle('empty', !sign);
   signatureBtn.setAttribute('aria-label', sign ? `Підпис роботи: ${sign}. Змінити` : 'Підписати роботу');
-  const { x, y, k } = state.view;
+  // підпис стоїть у лівому нижньому куті й не рухається разом з картою
   const left = 16;
   const el = signEdit ? signatureInput : signatureBtn;
-  const w = el.offsetWidth;
   const h = el.offsetHeight;
   const below = isNarrow()
     ? (!tools.hidden ? tools.offsetHeight : !itemTools.hidden ? itemTools.offsetHeight : 0)
     : statusEl.offsetHeight + 8; // над «Збережено на цьому пристрої»
-  const lowest = stage.clientHeight - 16 - below - h;
-  const gap = 8;
-  const taken = state.layout.items.map((o) => ({ l: x + o.x * k, t: y + o.y * k, r: x + (o.x + o.w) * k, b: y + (o.y + o.h) * k }));
-  for (const f of state.layout.boxes) taken.push({ l: x + f.x * k, t: y + f.y * k, r: x + (f.x + f.w) * k, b: y + (f.y + f.h) * k });
-  const st = stage.getBoundingClientRect();
-  for (const el of linkLabelsG.children) {
-    const r = el.getBoundingClientRect();
-    taken.push({ l: r.left - st.left, t: r.top - st.top, r: r.right - st.left, b: r.bottom - st.top });
-  }
-  const free = (top: number) => !taken.some((o) =>
-    o.l < left + w + gap && o.r > left - gap && o.t < top + h + gap && o.b > top - gap);
-  let top = lowest;
-  while (top > 8 && !free(top)) top -= 8;
-  if (top <= 8) top = lowest; // місця немає ніде — лишаємо в кутку
+  let top = stage.clientHeight - 16 - below - h;
   // на телефоні клавіатура закриває низ екрана — поле підпису піднімаємо нагору
   if (signEdit && isNarrow()) top = 8;
   el.style.left = left + 'px';

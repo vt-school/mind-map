@@ -68,31 +68,23 @@ test('підпис роботи: під картою, на зображенні,
   expect((await root(page)).signature).toBe('Олена Коваль, 7-Б');
 });
 
-test('підпис — у лівому нижньому куті екрана й не налазить на вузли', async ({ page }) => {
+test('підпис — у лівому нижньому куті екрана й не рухається разом з картою', async ({ page }) => {
   await buildPlants(page);
+  await page.mouse.click(5, 300); // зняти виділення: на телефоні нижня панель піднімає підпис
   const sign = button(page, 'Підписати роботу');
   const stage = await page.locator('#stage').boundingBox();
   const at = await sign.boundingBox();
   expect((at?.x ?? 0) - (stage?.x ?? 0)).toBeLessThan(24);
-  expect((stage?.y ?? 0) + (stage?.height ?? 0) - ((at?.y ?? 0) + (at?.height ?? 0))).toBeLessThan(240);
+  expect((stage?.y ?? 0) + (stage?.height ?? 0) - ((at?.y ?? 0) + (at?.height ?? 0))).toBeLessThan(120);
 
-  // тягнемо карту так, щоб центральний вузол опинився в лівому нижньому куті
-  await page.mouse.click(5, 300); // зняти виділення
+  // тягнемо карту в лівий нижній кут — підпис лишається на місці
   const c = await boxOf(page, 'Рослини');
   const from = { x: c.x + c.width + 120, y: c.y - 80 }; // порожнє місце
-  const target = { x: (stage?.x ?? 0) + 70, y: (stage?.y ?? 0) + (stage?.height ?? 0) - 90 };
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await page.mouse.move(from.x + target.x - (c.x + c.width / 2), from.y + target.y - (c.y + c.height / 2), { steps: 10 });
+  await page.mouse.move(from.x - 500, from.y + 300, { steps: 10 });
   await page.mouse.up();
-  const sb = await sign.boundingBox();
-  for (const name of ['Рослини', 'Будова', 'Значення', 'корінь', 'листок', 'кисень']) {
-    const b = await node(page, name).locator('rect.box').boundingBox();
-    if (!b || !sb) continue;
-    const overlap = sb.x < b.x + b.width && sb.x + sb.width > b.x && sb.y < b.y + b.height && sb.y + sb.height > b.y;
-    expect(overlap, name).toBe(false);
-  }
-  expect((sb?.x ?? 0) - (stage?.x ?? 0)).toBeLessThan(24);
+  expect(await sign.boundingBox()).toEqual(at);
 });
 
 test('поділитися без підпису: нагадування й підпис просто з діалогу', async ({ page, isMobile }) => {
