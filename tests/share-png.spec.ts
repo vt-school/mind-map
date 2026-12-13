@@ -19,11 +19,13 @@ async function openShareDialog(page: Page, isMobile: boolean) {
 
 // Кодування працює й у Node (CompressionStream є і там), тож браузер не потрібен.
 test('кодування посилання: туди й назад без втрат', async () => {
-  const strip = (n: MapNode): unknown => ({ text: n.text, color: n.color, side: n.side, children: n.children.map(strip) });
+  const strip = (n: MapNode): unknown => ({ text: n.text, color: n.color, side: n.side, format: n.format, children: n.children.map(strip) });
   const root = makeNode('Україна — ґанок, їжак, є! 😀 "лапки" & <теги>', null, []);
   for (let i = 0; i < 6; i += 1) {
     const branch = makeNode(`Гілка ${i + 1}`, i, []);
     branch.side = i < 4 ? 1 : -1;
+    if (i === 2) branch.format = { bold: false, italic: true, underline: true, size: -1 };
+    if (i === 3) branch.format = { size: 1 };
     for (let j = 0; j < 5; j += 1) branch.children.push(makeNode(`Підпункт ${i + 1}.${j + 1} про щось`, i, []));
     root.children.push(branch);
   }
@@ -33,6 +35,23 @@ test('кодування посилання: туди й назад без вт�
   expect(data).toMatch(/^[\w.-]+$/);
   // 37 вузлів — у межах 1–2 тис. символів, як і планували
   expect(data.length).toBeLessThan(2000);
+});
+
+// Посилання, створене першою версією (до форматування), має відкриватися й далі.
+const OLD_LINK = '1.LcxBCsJADEDRu2SdQnOeIXdxdOFGEDe69QilVBgqmTP83EimuH3wfxHe9Kx8aQRNdDItRXjkhY3OyiI6H7TT85RPIm-is2uRUWXNM519kKsd_CJY8sqHIPIuav9ByzpwDMxdJ3P3Hw';
+
+test('старе посилання відкривається, а карта без форматування дає те саме посилання', async () => {
+  const root = await decodeMap(OLD_LINK);
+  const plain = (n: MapNode): unknown => ({ text: n.text, color: n.color, side: n.side, format: n.format, children: n.children.map(plain) });
+  expect(plain(root)).toEqual({
+    text: 'Рослини', color: null, children: [
+      { text: 'Будова', color: 0, side: 1, children: [
+        { text: 'корінь', color: 0, children: [] }, { text: 'листок', color: 0, children: [] },
+      ] },
+      { text: 'Значення', color: 1, side: -1, children: [{ text: 'кисень', color: 1, children: [] }] },
+    ],
+  });
+  expect(await encodeMap(root)).toBe(OLD_LINK);
 });
 
 test('пошкоджене посилання не ламає редактор', async ({ page }) => {

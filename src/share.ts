@@ -1,27 +1,49 @@
 // Карта в посиланні: модель → компактний JSON → deflate-raw → base64url.
-// Формат: #m=1.<дані>. Вузол — масив [текст, колір, діти, бік]; колір -1 = білий,
-// бік (1 / -1) є лише в гілок першого рівня.
+// Формат: #m=1.<дані>. Вузол — масив [текст, колір, діти, бік, формат]:
+//   колір -1 = білий; бік (1 / -1) є лише в гілок першого рівня, інакше 0;
+//   формат — бітова маска (див. packFormat), є лише якщо не 0.
+// Хвостові поля необовʼязкові, тож посилання без форматування не змінилися.
 // Формат уже в обігу: змінюючи його, лишай читання старих посилань.
 
-import { makeNode, isColor, isSide, MAX_TEXT, type MapNode } from './model';
+import { makeNode, isColor, isSide, cleanFormat, MAX_TEXT, type MapNode, type TextFormat } from './model';
 
 export const HASH_PREFIX = '#m=';
 const VERSION = '1';
 /** Довше — попереджаємо, що месенджер може обрізати посилання. */
 export const LONG_LINK = 4000;
 
-type Packed = [text: string, color: number, children?: Packed[], side?: number];
+type Packed = [text: string, color: number, children?: Packed[], side?: number, format?: number];
+
+// Біти: 1 — жирний, 2 — явно не жирний, 4 — курсив, 8 — підкреслений,
+// 16 — менший розмір, 32 — більший.
+export function packFormat(f: TextFormat | undefined): number {
+  if (!f) return 0;
+  return (f.bold === true ? 1 : 0) | (f.bold === false ? 2 : 0) | (f.italic ? 4 : 0)
+    | (f.underline ? 8 : 0) | (f.size === -1 ? 16 : 0) | (f.size === 1 ? 32 : 0);
+}
+
+export function unpackFormat(bits: unknown): TextFormat | undefined {
+  if (!Number.isInteger(bits) || !bits) return undefined;
+  const b = bits as number;
+  return cleanFormat({
+    bold: b & 1 ? true : b & 2 ? false : undefined,
+    italic: Boolean(b & 4),
+    underline: Boolean(b & 8),
+    size: b & 16 ? -1 : b & 32 ? 1 : undefined,
+  });
+}
 
 function pack(node: MapNode): Packed {
-  const arr: Packed = [node.text, node.color ?? -1];
-  if (node.children.length || node.side) arr.push(node.children.map(pack));
-  if (node.side) arr.push(node.side);
+  const arr: Packed = [node.text, node.color ?? -1, node.children.map(pack), node.side ?? 0, packFormat(node.format)];
+  // хвостові порожні поля не пишемо: так коротше, і старі посилання мають той самий вигляд
+  const isEmpty = (v: unknown) => v === 0 || (Array.isArray(v) && v.length === 0);
+  while (arr.length > 2 && isEmpty(arr[arr.length - 1])) arr.pop();
   return arr;
 }
 
 function unpack(arr: unknown, depth = 0): MapNode {
   if (!Array.isArray(arr) || depth > 50) throw new Error('Некоректні дані');
-  const [text, color, children = [], side] = arr as unknown[];
+  const [text, color, children = [], side, format] = arr as unknown[];
   if (!Array.isArray(children)) throw new Error('Некоректні дані');
   const node = makeNode(
     String(text ?? '').slice(0, MAX_TEXT),
@@ -29,6 +51,8 @@ function unpack(arr: unknown, depth = 0): MapNode {
     children.map((ch) => unpack(ch, depth + 1)),
   );
   if (depth === 1 && isSide(side)) node.side = side;
+  const f = unpackFormat(format);
+  if (f) node.format = f;
   return node;
 }
 

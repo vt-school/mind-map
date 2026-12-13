@@ -2,7 +2,7 @@
 // і ліворуч (бік зберігається в моделі), нащадки — далі від центру.
 // Ті самі розміри й рядки використовують і SVG, і PNG.
 
-import { isSide, type MapNode, type Side } from './model';
+import { isSide, defaultBold, type MapNode, type Side, type TextFormat } from './model';
 
 export const FONT_FAMILY = '"Noto Sans", sans-serif';
 const H_GAP = 56; // між рівнями
@@ -13,6 +13,8 @@ const PAD_Y = 10;
 export interface NodeStyle {
   size: number;
   weight: 400 | 700;
+  italic: boolean;
+  underline: boolean;
   lineHeight: number;
   maxWidth: number;
   radius: number;
@@ -50,24 +52,50 @@ export interface MapLayout {
   bounds: Bounds;
 }
 
-export function nodeStyle(depth: number): NodeStyle {
-  if (depth === 0) return { size: 22, weight: 700, lineHeight: 30, maxWidth: 260, radius: 16 };
-  if (depth === 1) return { size: 17, weight: 700, lineHeight: 24, maxWidth: 220, radius: 12 };
-  return { size: 15, weight: 400, lineHeight: 21, maxWidth: 200, radius: 10 };
+const LEVELS = [
+  { size: 22, lineHeight: 30, maxWidth: 260, radius: 16 },
+  { size: 17, lineHeight: 24, maxWidth: 220, radius: 12 },
+  { size: 15, lineHeight: 21, maxWidth: 200, radius: 10 },
+];
+const SIZE_FACTOR = { [-1]: 0.82, 0: 1, 1: 1.3 } as const;
+
+export function nodeStyle(depth: number, format: TextFormat = {}): NodeStyle {
+  const base = LEVELS[Math.min(depth, 2)];
+  const k = SIZE_FACTOR[format.size ?? 0];
+  return {
+    size: Math.round(base.size * k),
+    lineHeight: Math.round(base.lineHeight * k),
+    maxWidth: Math.round(base.maxWidth * Math.max(1, k)),
+    radius: base.radius,
+    weight: (format.bold ?? defaultBold(depth)) ? 700 : 400,
+    italic: Boolean(format.italic),
+    underline: Boolean(format.underline),
+  };
 }
 
 export function fontString(style: NodeStyle): string {
-  return `${style.weight} ${style.size}px ${FONT_FAMILY}`;
+  return `${style.italic ? 'italic ' : ''}${style.weight} ${style.size}px ${FONT_FAMILY}`;
+}
+
+/** Курсив вантажимо лише тоді, коли він зʼявився на карті. */
+export function usesItalic(root: MapNode): boolean {
+  return Boolean(root.format?.italic) || root.children.some(usesItalic);
 }
 
 /**
  * Шрифт лежить у самому сайті; чекаємо, поки завантажаться обидві товщини
  * й обидва набори літер, інакше розміри вузлів будуть неточні.
  */
-export async function loadFonts(): Promise<void> {
+export async function loadFonts(italic = false): Promise<void> {
   if (!document.fonts) return;
   const sample = 'Тема Theme 1';
-  await Promise.all([400, 700].map((w) => document.fonts.load(`${w} 16px ${FONT_FAMILY}`, sample))).catch(() => {});
+  const faces = [400, 700].flatMap((w) => (italic ? [`${w}`, `italic ${w}`] : [`${w}`]));
+  await Promise.all(faces.map((f) => document.fonts.load(`${f} 16px ${FONT_FAMILY}`, sample))).catch(() => {});
+}
+
+export function fontsReady(italic: boolean): boolean {
+  if (!document.fonts) return true;
+  return !italic || (document.fonts.check(`italic 400 16px ${FONT_FAMILY}`, 'Тема') && document.fonts.check(`italic 700 16px ${FONT_FAMILY}`, 'Тема'));
 }
 
 let ctx: CanvasRenderingContext2D | null = null;
@@ -120,7 +148,7 @@ interface Box {
 }
 
 function measureNode(node: MapNode, depth: number): Box {
-  const style = nodeStyle(depth);
+  const style = nodeStyle(depth, node.format);
   const shown = node.text.trim() ? node.text : ' ';
   const { lines, textWidth } = wrapText(shown, style);
   const minWidth = depth === 0 ? 120 : 64;

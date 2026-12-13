@@ -170,3 +170,60 @@ test('на телефоні дії з вузлом — нижня панель �
   await typeText(page, 'Гілка');
   await expect(node(page, 'Гілка')).toHaveCount(1);
 });
+
+test('форматування: жирний, курсив, підкреслений, розмір тексту', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  const before = (await node(page, 'корінь').boundingBox())!;
+
+  await button(page, 'Жирний').click();
+  await button(page, 'Курсив').click();
+  await button(page, 'Підкреслений').click();
+  await button(page, 'Більший текст').click();
+  for (const name of ['Жирний', 'Курсив', 'Підкреслений']) {
+    await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true');
+  }
+  await expect(button(page, 'Більший текст')).toBeDisabled();
+  const map = await mapOf(page);
+  expect(map.children[0].children[0].format).toEqual({ bold: true, italic: true, underline: true, size: 1 });
+  // форматується лише цей вузол, не вся гілка
+  expect(map.children[0].children[1].format).toBeUndefined();
+
+  const text = node(page, 'корінь').locator('text');
+  await expect(text).toHaveAttribute('font-style', 'italic');
+  await expect(text).toHaveAttribute('text-decoration', 'underline');
+  await expect(text).toHaveAttribute('font-weight', '700');
+  const after = (await node(page, 'корінь').boundingBox())!;
+  expect(after.height).toBeGreaterThan(before.height);
+
+  // менший → звичайний; скасувати повертає попередній крок
+  await button(page, 'Менший текст').click();
+  expect((await mapOf(page)).children[0].children[0].format?.size).toBeUndefined();
+  await button(page, 'Скасувати').click();
+  expect((await mapOf(page)).children[0].children[0].format?.size).toBe(1);
+});
+
+test('центр типово жирний: «Жирний» знімає жирність', async ({ page }) => {
+  await expect(button(page, 'Жирний')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Жирний').click();
+  await expect(button(page, 'Жирний')).toHaveAttribute('aria-pressed', 'false');
+  expect((await mapOf(page)).format).toEqual({ bold: false });
+  await button(page, 'Жирний').click();
+  expect((await mapOf(page)).format).toBeUndefined();
+});
+
+test('форматування з клавіатури, і під час набору теж', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'на телефоні немає клавіатури');
+  await page.getByRole('tree', { name: 'Карта знань' }).focus();
+  await page.keyboard.press('Control+i');
+  expect((await mapOf(page)).format).toEqual({ italic: true });
+  await page.keyboard.press('F2');
+  const field = page.getByRole('textbox', { name: 'Текст вузла' });
+  await field.fill('Підкреслена тема');
+  await page.keyboard.press('Control+u');
+  await expect(field).toBeFocused();
+  await field.press('Enter');
+  const map = await mapOf(page);
+  expect(map.text).toBe('Підкреслена тема');
+  expect(map.format).toEqual({ italic: true, underline: true });
+});

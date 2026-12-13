@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
-import type { MapNode } from '../src/model';
+import type { MapNode, TextFormat } from '../src/model';
 
-export interface PlainNode { text: string; color: number | null; children: PlainNode[] }
+export interface PlainNode { text: string; color: number | null; format?: TextFormat; children: PlainNode[] }
 
 export async function openEditor(page: Page, url = '/') {
   await page.goto(url);
@@ -51,7 +51,7 @@ export async function renameNode(page: Page, from: string, to: string) {
 }
 
 export const mapOf = (page: Page): Promise<PlainNode> => page.evaluate(() => {
-  const strip = (n: MapNode): PlainNode => ({ text: n.text, color: n.color, children: n.children.map(strip) });
+  const strip = (n: MapNode): PlainNode => ({ text: n.text, color: n.color, format: n.format, children: n.children.map(strip) });
   return strip(window.mindMap.root);
 });
 

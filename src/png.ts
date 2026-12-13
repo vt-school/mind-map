@@ -1,6 +1,6 @@
 // PNG малюємо на canvas з моделі, а не знімком сторінки.
 
-import { layoutMap, edgePath, fontString, loadFonts } from './layout';
+import { layoutMap, edgePath, fontString, loadFonts, usesItalic } from './layout';
 import { PALETTE, type MapNode } from './model';
 
 const MARGIN = 40;
@@ -11,7 +11,7 @@ export function nodeFill(node: MapNode): string {
 }
 
 export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ blob: Blob; width: number; height: number }> {
-  await loadFonts();
+  await loadFonts(usesItalic(root));
   const { items, edges, bounds } = layoutMap(root);
   const w = bounds.w + MARGIN * 2;
   const h = bounds.h + MARGIN * 2;
@@ -52,7 +52,13 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
     g.textBaseline = 'middle';
     const top = it.y + (it.h - it.lines.length * it.style.lineHeight) / 2;
     it.lines.forEach((line, i) => {
-      g.fillText(line, it.x + it.w / 2, top + it.style.lineHeight * (i + 0.5));
+      const cx = it.x + it.w / 2;
+      const cy = top + it.style.lineHeight * (i + 0.5);
+      g.fillText(line, cx, cy);
+      if (it.style.underline && line) {
+        const half = g.measureText(line).width / 2;
+        g.fillRect(cx - half, cy + it.style.size * 0.45, half * 2, Math.max(1, it.style.size / 14));
+      }
     });
   }
 

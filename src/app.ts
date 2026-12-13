@@ -1,9 +1,9 @@
 import './app.css';
 import {
   PALETTE, createMap, findNode, addChild, addSibling, removeNode,
-  setText, setColor, sanitize, countNodes, type MapNode,
+  setText, setColor, setFormat, sanitize, countNodes, defaultBold, walk, type MapNode,
 } from './model';
-import { layoutMap, edgePath, loadFonts, type MapLayout, type LayoutItem } from './layout';
+import { layoutMap, edgePath, loadFonts, fontsReady, usesItalic, type MapLayout, type LayoutItem } from './layout';
 import { History } from './history';
 import { makeShareUrl, decodeMap, readHash, LONG_LINK } from './share';
 import { downloadPng, nodeFill } from './png';
@@ -125,6 +125,8 @@ function renderNode(it: LayoutItem): SVGGElement {
   const empty = !it.node.text.trim();
   const text = svgEl('text', {
     'text-anchor': 'middle', 'font-size': it.style.size, 'font-weight': it.style.weight,
+    'font-style': it.style.italic ? 'italic' : 'normal',
+    'text-decoration': it.style.underline && !empty ? 'underline' : 'none',
     class: empty ? 'empty' : '',
   });
   const lines = empty ? ['…'] : it.lines;
@@ -138,7 +140,15 @@ function renderNode(it: LayoutItem): SVGGElement {
   return g;
 }
 
+let loadingItalic = false;
+
 function render(): void {
+  const italic = usesItalic(state.root);
+  if (italic && !loadingItalic && !fontsReady(true)) {
+    // курсив зʼявився вперше — довантажуємо шрифт і перемальовуємо з точними розмірами
+    loadingItalic = true;
+    void loadFonts(true).then(() => { loadingItalic = false; render(); });
+  }
   state.layout = layoutMap(state.root);
   const { items, edges } = state.layout;
   edgesG.replaceChildren(...edges.map((e) => svgEl('path', { class: 'edge', d: edgePath(e.from, e.to).d })));
@@ -180,6 +190,12 @@ function placeTools(): void {
     sw.setAttribute('aria-pressed', String(Number(sw.dataset.color) === node.color));
   }
   const it = itemOf(node.id);
+  const f = node.format ?? {};
+  button('fmt-bold').setAttribute('aria-pressed', String(it ? it.style.weight === 700 : false));
+  button('fmt-italic').setAttribute('aria-pressed', String(Boolean(f.italic)));
+  button('fmt-underline').setAttribute('aria-pressed', String(Boolean(f.underline)));
+  button('fmt-smaller').disabled = f.size === -1;
+  button('fmt-bigger').disabled = f.size === 1;
   if (isNarrow() || !it) return;
 
   const { x, y, k } = state.view;
@@ -245,6 +261,8 @@ function placeEditor(): void {
   editorText.style.fontSize = Math.round(it.style.size * k) + 'px';
   editorText.style.fontWeight = String(it.style.weight);
   editorText.style.background = nodeFill(it.node);
+  editorText.classList.toggle('italic', it.style.italic);
+  editorText.classList.toggle('underline', it.style.underline);
   const width = Math.max(180, Math.min(it.w * k + 40, stage.clientWidth - 120));
   editorText.style.width = width + 'px';
   editorText.style.height = 'auto';
@@ -325,6 +343,33 @@ function doColor(color: number): void {
   const node = id ? findNode(state.root, id) : null;
   if (!id || !node || node.color === color) return;
   change(() => setColor(state.root, id, color));
+}
+
+type FormatAction = 'bold' | 'italic' | 'underline' | 'smaller' | 'bigger';
+
+function doFormat(action: FormatAction): void {
+  const id = state.selected;
+  if (!id) return;
+  // форматуємо під час набору (Ctrl+B…) — після зміни продовжуємо редагувати
+  const editing = state.editing?.id === id ? editorText.value : null;
+  finishEdit(true);
+  const node = findNode(state.root, id);
+  if (!node) return;
+  let depth = 0;
+  walk(state.root, (n, _p, d) => { if (n.id === id) depth = d; });
+  const f = node.format ?? {};
+  const size = f.size ?? 0;
+  const bold = !(f.bold ?? defaultBold(depth));
+  const patch = {
+    // збігається з типовим для рівня — зберігаємо як «типово», щоб не роздувати посилання
+    bold: { bold: bold === defaultBold(depth) ? undefined : bold },
+    italic: { italic: !f.italic },
+    underline: { underline: !f.underline },
+    smaller: { size: Math.max(-1, size - 1) || undefined },
+    bigger: { size: Math.min(1, size + 1) || undefined },
+  }[action];
+  change(() => setFormat(state.root, id, patch));
+  if (editing !== null) startEdit(id, editing);
 }
 
 function doNewMap(): void {
@@ -494,11 +539,24 @@ function navigate(key: Arrow): void {
   if (target) { select(target.node.id); ensureVisible(target.node.id); }
 }
 
+const FORMAT_KEYS: Record<string, FormatAction | undefined> = {
+  b: 'bold', i: 'italic', u: 'underline', и: 'bold', ш: 'italic', г: 'underline',
+};
+
 const NODE_KEYS = ['Tab', 'Enter', 'F2', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (document.querySelector('dialog[open]')) return;
+
+  // Ctrl+B / I / U — і на виділеному вузлі, і під час набору (форматується весь вузол).
+  // На українській розкладці ті самі клавіші дають и, ш, г.
+  const formatAction = mod && !e.altKey && !e.shiftKey ? FORMAT_KEYS[e.key.toLowerCase()] : undefined;
+  if (formatAction && (e.target === svg || e.target === editorText)) {
+    e.preventDefault();
+    doFormat(formatAction);
+    return;
+  }
 
   if (e.target === editorText) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); finishEdit(true); }
@@ -568,6 +626,11 @@ const actions: Record<string, () => void> = {
   fit: fitView,
   'zoom-in': centerZoom(1.2),
   'zoom-out': centerZoom(1 / 1.2),
+  'fmt-bold': () => doFormat('bold'),
+  'fmt-italic': () => doFormat('italic'),
+  'fmt-underline': () => doFormat('underline'),
+  'fmt-smaller': () => doFormat('smaller'),
+  'fmt-bigger': () => doFormat('bigger'),
 };
 for (const [id, fn] of Object.entries(actions)) button(id).addEventListener('click', fn);
 

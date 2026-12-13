@@ -1,6 +1,17 @@
 // Модель карти: дерево вузлів.
 
 export type Side = 1 | -1;
+export type TextSize = -1 | 1;
+
+/** Форматування тексту всього вузла. Порожні поля — типовий вигляд рівня. */
+export interface TextFormat {
+  /** true / false — явно; немає — як у рівня (центр і перший рівень жирні). */
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  /** -1 менший, 1 більший; немає — звичайний. */
+  size?: TextSize;
+}
 
 export interface MapNode {
   id: string;
@@ -10,6 +21,7 @@ export interface MapNode {
   children: MapNode[];
   /** Лише в гілок першого рівня: 1 праворуч від центру, -1 ліворуч. */
   side?: Side;
+  format?: TextFormat;
 }
 
 export interface PaletteColor {
@@ -46,6 +58,25 @@ export function createMap(): MapNode {
 
 export function isSide(value: unknown): value is Side {
   return value === 1 || value === -1;
+}
+
+export function isTextSize(value: unknown): value is TextSize {
+  return value === 1 || value === -1;
+}
+
+/** Центр і гілки першого рівня типово жирні. */
+export const defaultBold = (depth: number): boolean => depth <= 1;
+
+/** Прибирає порожні поля; повертає undefined, якщо форматування немає. */
+export function cleanFormat(raw: unknown): TextFormat | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const f: TextFormat = {};
+  if (typeof r.bold === 'boolean') f.bold = r.bold;
+  if (r.italic === true) f.italic = true;
+  if (r.underline === true) f.underline = true;
+  if (isTextSize(r.size)) f.size = r.size;
+  return Object.keys(f).length ? f : undefined;
 }
 
 export function isColor(value: unknown): value is number {
@@ -136,6 +167,15 @@ export function setColor(root: MapNode, id: string, color: number | null): void 
   walk(node, (n) => { n.color = color; });
 }
 
+/** Змінює форматування вузла (лише цього вузла, не гілки). */
+export function setFormat(root: MapNode, id: string, patch: Partial<Record<keyof TextFormat, unknown>>): void {
+  const node = findNode(root, id);
+  if (!node) return;
+  const next = cleanFormat({ ...node.format, ...patch });
+  if (next) node.format = next;
+  else delete node.format;
+}
+
 /** Перевірка й очищення даних, що прийшли ззовні (localStorage). */
 export function sanitize(raw: unknown, depth = 0): MapNode {
   if (!raw || typeof raw !== 'object' || depth > 50) throw new Error('Некоректна карта');
@@ -148,5 +188,7 @@ export function sanitize(raw: unknown, depth = 0): MapNode {
     children,
   };
   if (depth === 1 && isSide(r.side)) node.side = r.side;
+  const format = cleanFormat(r.format);
+  if (format) node.format = format;
   return node;
 }
