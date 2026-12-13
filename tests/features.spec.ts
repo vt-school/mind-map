@@ -218,6 +218,34 @@ test('перетягнути на порожнє місце — вузол ст�
   expect(back.y).toBeCloseTo(before.b.y, 0);
 });
 
+test('під час перетягування лінія від батька тягнеться за вузлом і не перетинає його', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'мишею');
+  await buildPlants(page);
+  await fit(page);
+  const id = await page.evaluate(() => document.querySelector('[role=treeitem][aria-label="Значення"]')?.getAttribute('data-id'));
+  const edge = page.locator(`.edge[data-to="${id}"]`);
+  const before = await edge.getAttribute('d');
+  const c = await center(page, 'Значення');
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x - 20, c.y - 160, { steps: 10 }); // високо над центром
+  const during = await edge.getAttribute('d');
+  expect(during).not.toBe(before);
+  // лінія закінчується на краю вузла, а не всередині
+  const end = during?.trim().split(/[ ,MC]+/).filter(Boolean).map(Number).slice(-2) ?? [];
+  const box = await node(page, 'Значення').locator('rect.box').boundingBox();
+  const view = await page.evaluate(() => window.mindMap.view);
+  const svgBox = await page.locator('#canvas').boundingBox();
+  const sx = (svgBox?.x ?? 0) + view.x + end[0] * view.k;
+  const sy = (svgBox?.y ?? 0) + view.y + end[1] * view.k;
+  const onEdge = Math.abs(sy - ((box?.y ?? 0) + (box?.height ?? 0))) < 3 || Math.abs(sy - (box?.y ?? 0)) < 3
+    || Math.abs(sx - (box?.x ?? 0)) < 3 || Math.abs(sx - ((box?.x ?? 0) + (box?.width ?? 0))) < 3;
+  expect(onEdge).toBe(true);
+  await page.mouse.up();
+  // після відпускання лінія так само йде до нового місця
+  expect(await edge.getAttribute('d')).toBe(during);
+});
+
 test('Alt+↑/↓ переставляє вузол серед сусідніх', async ({ page, isMobile }) => {
   test.skip(isMobile, 'клавіатура — лише на компʼютері');
   await buildPlants(page);

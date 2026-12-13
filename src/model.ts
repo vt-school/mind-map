@@ -29,7 +29,24 @@ export interface MapNode {
    * Лише на цьому пристрої: у посилання не потрапляє — там карта розкладається автоматично.
    */
   offset?: { x: number; y: number };
+  /** Рамка навколо вузла з усією його гілкою. */
+  boxed?: boolean;
+  /** Окремий вузол: дитина кореня без лінії до нього, стоїть у точці pos (центр вузла). */
+  free?: boolean;
+  pos?: { x: number; y: number };
+  /** Стрілки від цього вузла до інших (довільні звʼязки між гілками). */
+  links?: MapLink[];
+  /** Лише в кореня: підпис роботи (імʼя, клас). */
+  signature?: string;
 }
+
+export interface MapLink {
+  to: string;
+  label?: string;
+}
+
+export const MAX_LABEL = 60;
+export const MAX_SIGNATURE = 80;
 
 export interface PaletteColor {
   name: string;
@@ -126,9 +143,12 @@ function colorForChild(root: MapNode, parent: MapNode): number | null {
 }
 
 export function sideOf(root: MapNode, index: number): Side {
-  const side = root.children[index]?.side;
-  if (isSide(side)) return side;
-  return index % 2 === 0 ? 1 : -1; // старі карти без side — по черзі
+  const child = root.children[index];
+  if (isSide(child?.side)) return child.side;
+  if (child?.free) return 1;
+  // старі карти без side — по черзі (окремі вузли не рахуємо)
+  const n = root.children.slice(0, index).filter((c) => !c.free).length;
+  return n % 2 === 0 ? 1 : -1;
 }
 
 export function addChild(root: MapNode, parentId: string): MapNode | null {
@@ -138,7 +158,7 @@ export function addChild(root: MapNode, parentId: string): MapNode | null {
   const node = makeNode('', colorForChild(root, parent));
   if (parent === root) {
     // нова гілка центру — на той бік, де гілок менше
-    const sides = root.children.map((_, i) => sideOf(root, i));
+    const sides = root.children.flatMap((c, i) => (c.free ? [] : [sideOf(root, i)]));
     const right = sides.filter((x) => x === 1).length;
     node.side = right <= sides.length - right ? 1 : -1;
   }
@@ -150,6 +170,7 @@ export function addSibling(root: MapNode, id: string): MapNode | null {
   const parent = findParent(root, id);
   if (!parent) return null; // у кореня сусідів немає
   const index = parent.children.findIndex((c) => c.id === id);
+  if (parent.children[index].free) return null; // і в окремого вузла теж
   const node = makeNode('', parent.children[index].color);
   if (parent === root) node.side = sideOf(root, index); // той самий бік, одразу під
   parent.children.splice(index + 1, 0, node);
@@ -161,9 +182,69 @@ export function removeNode(root: MapNode, id: string): string | null {
   const parent = findParent(root, id);
   if (!parent) return null; // корінь не видаляємо
   const index = parent.children.findIndex((c) => c.id === id);
-  parent.children.splice(index, 1);
-  const next = parent.children[index] ?? parent.children[index - 1] ?? parent;
+  const [gone] = parent.children.splice(index, 1);
+  pruneLinks(root);
+  // наступний виділений — сусід того самого роду (не стрибаємо з гілки на окремий вузол)
+  const same = (n?: MapNode) => n && Boolean(n.free) === Boolean(gone.free);
+  const next = [parent.children[index], parent.children[index - 1]].find(same) ?? parent;
   return next.id;
+}
+
+/** Окремий вузол у точці pos (координати карти, центр вузла). */
+export function addFree(root: MapNode, pos: { x: number; y: number }): MapNode {
+  const node = makeNode('', root.children.length % PALETTE.length);
+  node.free = true;
+  node.pos = { x: Math.round(pos.x), y: Math.round(pos.y) };
+  root.children.push(node);
+  return node;
+}
+
+export function toggleBoxed(root: MapNode, id: string): void {
+  const node = findNode(root, id);
+  if (!node || node === root) return;
+  if (node.boxed) delete node.boxed;
+  else node.boxed = true;
+}
+
+export function setSignature(root: MapNode, text: string): void {
+  const s = text.replace(/\s+/g, ' ').trim().slice(0, MAX_SIGNATURE);
+  if (s) root.signature = s;
+  else delete root.signature;
+}
+
+/** Стрілка from → to. false — якщо така вже є або це той самий вузол. */
+export function addLink(root: MapNode, from: string, to: string): boolean {
+  const a = findNode(root, from);
+  if (!a || from === to || !findNode(root, to)) return false;
+  if (a.links?.some((l) => l.to === to)) return false;
+  (a.links ??= []).push({ to });
+  return true;
+}
+
+export function setLinkLabel(root: MapNode, from: string, to: string, label: string): void {
+  const link = findNode(root, from)?.links?.find((l) => l.to === to);
+  if (!link) return;
+  const s = label.replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL);
+  if (s) link.label = s;
+  else delete link.label;
+}
+
+export function removeLink(root: MapNode, from: string, to: string): void {
+  const node = findNode(root, from);
+  if (!node?.links) return;
+  node.links = node.links.filter((l) => l.to !== to);
+  if (!node.links.length) delete node.links;
+}
+
+/** Прибирає стрілки до вузлів, яких уже немає. */
+export function pruneLinks(root: MapNode): void {
+  const ids = new Set<string>();
+  walk(root, (n) => { ids.add(n.id); });
+  walk(root, (n) => {
+    if (!n.links) return;
+    n.links = n.links.filter((l) => ids.has(l.to) && l.to !== n.id);
+    if (!n.links.length) delete n.links;
+  });
 }
 
 export function setText(root: MapNode, id: string, text: string): void {
@@ -188,9 +269,14 @@ export function setFormat(root: MapNode, id: string, patch: Partial<Record<keyof
 }
 
 /** Згортає або розгортає гілку. Корінь і листки не згортаються. */
+/** Чи є що згортати: у кореня — гілки (окремі вузли не згортаються). */
+export function canCollapse(root: MapNode, node: MapNode): boolean {
+  return node === root ? node.children.some((c) => !c.free) : node.children.length > 0;
+}
+
 export function toggleCollapsed(root: MapNode, id: string): void {
   const node = findNode(root, id);
-  if (!node || node === root || !node.children.length) return;
+  if (!node || !canCollapse(root, node)) return;
   if (node.collapsed) delete node.collapsed;
   else node.collapsed = true;
 }
@@ -213,7 +299,9 @@ export function visibleAncestor(root: MapNode, id: string): string {
     return false;
   };
   if (!find(root)) return root.id;
-  for (const n of path.slice(0, -1)) {
+  // окремий вузол не ховається, коли згорнуто корінь
+  const from = path[1]?.free ? 1 : 0;
+  for (const n of path.slice(from, -1)) {
     if (n.collapsed) { result = n.id; break; }
   }
   return result;
@@ -223,6 +311,10 @@ export function visibleAncestor(root: MapNode, id: string): string {
 export function offsetNode(root: MapNode, id: string, dx: number, dy: number): boolean {
   const node = findNode(root, id);
   if (!node || node === root) return false;
+  if (node.free && node.pos) {
+    node.pos = { x: Math.round(node.pos.x + dx), y: Math.round(node.pos.y + dy) };
+    return true;
+  }
   const x = Math.round((node.offset?.x ?? 0) + dx);
   const y = Math.round((node.offset?.y ?? 0) + dy);
   if (x || y) node.offset = { x, y };
@@ -257,9 +349,12 @@ export function moveNode(root: MapNode, id: string, targetId: string, position: 
   if (!target || !oldParent) return false;
   const newParent = position === 'child' ? target : findParent(root, targetId);
   if (!newParent) return false; // перед / після кореня не можна
+  if (position !== 'child' && target.free) return false; // окремий вузол не має сусідів
 
   const node = oldParent.children.splice(oldParent.children.findIndex((c) => c.id === id), 1)[0];
   delete node.offset; // на новому місці — автоматично
+  delete node.free; // окремий вузол, прикріплений до гілки, стає звичайним
+  delete node.pos;
   if (position === 'child') {
     delete target.collapsed;
     target.children.push(node);
@@ -284,11 +379,12 @@ export function shiftNode(root: MapNode, id: string, delta: -1 | 1): boolean {
   if (!parent) return false;
   const list = parent.children;
   const i = list.findIndex((c) => c.id === id);
+  if (list[i].free) return false;
   if (parent === root) {
     // у кореня переставляємо лише серед гілок того самого боку
     const side = sideOf(root, i);
     let j = i + delta;
-    while (j >= 0 && j < list.length && sideOf(root, j) !== side) j += delta;
+    while (j >= 0 && j < list.length && (list[j].free || sideOf(root, j) !== side)) j += delta;
     if (j < 0 || j >= list.length) return false;
     [list[i], list[j]] = [list[j], list[i]];
     return true;
@@ -317,6 +413,27 @@ export function sanitize(raw: unknown, depth = 0): MapNode {
   const o = r.offset as Record<string, unknown> | undefined;
   if (depth > 0 && o && Number.isFinite(o.x) && Number.isFinite(o.y) && (o.x || o.y)) {
     node.offset = { x: Math.round(o.x as number), y: Math.round(o.y as number) };
+  }
+  if (depth > 0 && r.boxed === true) node.boxed = true;
+  const p = r.pos as Record<string, unknown> | undefined;
+  if (depth === 1 && r.free === true) {
+    node.free = true;
+    delete node.side;
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) node.pos = { x: Math.round(p.x as number), y: Math.round(p.y as number) };
+  }
+  if (Array.isArray(r.links)) {
+    const links = r.links.filter((l): l is Record<string, unknown> => Boolean(l) && typeof (l as MapLink).to === 'string')
+      .map((l) => {
+        const link: MapLink = { to: l.to as string };
+        const label = typeof l.label === 'string' ? l.label.trim().slice(0, MAX_LABEL) : '';
+        if (label) link.label = label;
+        return link;
+      });
+    if (links.length) node.links = links;
+  }
+  if (depth === 0) {
+    if (typeof r.signature === 'string' && r.signature.trim()) node.signature = r.signature.trim().slice(0, MAX_SIGNATURE);
+    pruneLinks(node);
   }
   return node;
 }

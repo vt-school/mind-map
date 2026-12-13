@@ -3,10 +3,11 @@ import {
   PALETTE, createMap, findNode, addChild, addSibling, removeNode,
   setText, setColor, setFormat, sanitize, countNodes, defaultBold, walk,
   toggleCollapsed, isInside, visibleAncestor, moveNode, shiftNode, offsetNode, hasOffsets, clearOffsets,
+  addFree, toggleBoxed, setSignature, addLink, setLinkLabel, removeLink, canCollapse,
   type MapNode, type DropPosition, type Side,
 } from './model';
 import {
-  layoutMap, edgePath, edgeStyle, foldCenter, FOLD_R, loadFonts, fontsReady, usesItalic,
+  layoutMap, edgePath, edgeStyle, linkPath, foldCenter, FOLD_R, loadFonts, fontsReady, usesItalic,
   type MapLayout, type LayoutItem,
 } from './layout';
 import {
@@ -33,6 +34,10 @@ const viewportG = $<SVGGElement>('viewport');
 const edgesG = $<SVGGElement>('edges');
 const nodesG = $<SVGGElement>('nodes');
 const dropHintG = $<SVGGElement>('drop-hint');
+const boxesG = $<SVGGElement>('boxes');
+const linksG = $<SVGGElement>('links');
+const linkLabelsG = $<SVGGElement>('link-labels');
+const signatureBtn = button('signature');
 const tools = $('node-tools');
 const swatches = $('swatches');
 const editor = $('editor');
@@ -46,6 +51,8 @@ interface State {
   root: MapNode;
   selected: string | null;
   editing: { id: string; original: string } | null;
+  /** Режим стрілки: від якого вузла (чекаємо дотику до цілі). */
+  linking: string | null;
   view: View;
   layout: MapLayout;
 }
@@ -55,8 +62,9 @@ const state: State = {
   root: createMap(),
   selected: null,
   editing: null,
+  linking: null,
   view: { x: 0, y: 0, k: 1 },
-  layout: { items: [], edges: [], bounds: { x: 0, y: 0, w: 0, h: 0 } },
+  layout: { items: [], edges: [], boxes: [], links: [], bounds: { x: 0, y: 0, w: 0, h: 0 } },
 };
 const history = new History();
 
@@ -76,7 +84,7 @@ function save(): void {
 
 /** Щойно створена карта, у якій нічого не змінено, — її не варто лишати в списку. */
 const isPristine = (root: MapNode): boolean =>
-  root.children.length === 0 && root.text === createMap().text && root.color == null && !root.format;
+  root.children.length === 0 && root.text === createMap().text && root.color == null && !root.format && !root.signature;
 
 /** Відкрити карту: своя історія «Скасувати», вид на всю карту. */
 function openMap(id: string, root: MapNode): void {
@@ -149,7 +157,7 @@ function renderNode(it: LayoutItem): SVGGElement {
     'aria-selected': selected ? 'true' : 'false',
     'aria-label': it.node.text.trim() || 'Порожній вузол',
   });
-  if (it.depth > 0 && it.node.children.length) g.setAttribute('aria-expanded', String(!it.hidden));
+  if (canCollapse(state.root, it.node)) g.setAttribute('aria-expanded', String(!it.hidden));
   g.append(svgEl('rect', { class: 'halo', x: it.x - 4, y: it.y - 4, width: it.w + 8, height: it.h + 8, rx: it.style.radius + 4 }));
   g.append(svgEl('rect', { class: 'box', x: it.x, y: it.y, width: it.w, height: it.h, rx: it.style.radius, fill: nodeFill(it.node) }));
   const empty = !it.node.text.trim();
@@ -174,24 +182,67 @@ const nodeName = (node: MapNode) => node.text.trim() || 'Порожній вуз
 
 /** Кружечок біля вузла з дочірніми: у згорнутої гілки — скільки сховано, у виділеного — «−». */
 function renderFold(it: LayoutItem): SVGGElement | null {
-  if (it.depth === 0 || !it.node.children.length) return null;
+  if (!canCollapse(state.root, it.node)) return null;
   const selected = it.node.id === state.selected;
   if (!it.hidden && !selected) return null;
   const { x, y } = foldCenter(it);
+  const what = it.depth === 0 ? 'усі гілки' : 'гілку';
   const label = it.hidden
-    ? `Розгорнути гілку «${nodeName(it.node)}» (${it.hidden} ${plural(it.hidden, 'вузол', 'вузли', 'вузлів')})`
-    : `Згорнути гілку «${nodeName(it.node)}»`;
+    ? `Розгорнути ${what} «${nodeName(it.node)}» (${it.hidden} ${plural(it.hidden, 'вузол', 'вузли', 'вузлів')})`
+    : `Згорнути ${what} «${nodeName(it.node)}»`;
   const g = svgEl('g', { class: 'fold', 'data-fold': it.node.id, role: 'button', 'aria-label': label });
   const title = svgEl('title');
   title.textContent = label;
   g.append(title);
   g.append(svgEl('circle', { class: 'fold-hit', cx: x, cy: y, r: FOLD_R + 9, fill: 'transparent' }));
-  g.append(svgEl('circle', { cx: x, cy: y, r: FOLD_R, stroke: edgeStyle(it).color }));
+  g.append(svgEl('circle', { cx: x, cy: y, r: FOLD_R, stroke: it.depth === 0 ? '#1f2937' : edgeStyle(it).color }));
   const t = svgEl('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
   t.textContent = it.hidden ? (it.hidden > 99 ? '99+' : String(it.hidden)) : '−';
   if (!it.hidden) t.setAttribute('font-size', '16');
   g.append(t);
   return g;
+}
+
+function linkName(fromId: string, toId: string): string {
+  const a = findNode(state.root, fromId);
+  const b = findNode(state.root, toId);
+  return `Стрілка «${a ? nodeName(a) : ''}» → «${b ? nodeName(b) : ''}»`;
+}
+
+function renderLinks(): void {
+  const lines: SVGElement[] = [];
+  const labels: SVGElement[] = [];
+  for (const l of state.layout.links) {
+    const p = linkPath(l.from, l.to);
+    const key = l.fromId + '|' + l.toId;
+    const name = linkName(l.fromId, l.toId) + (l.label ? ` (${l.label})` : '');
+    lines.push(svgEl('path', { class: 'link', 'data-link': key, d: p.d, 'marker-end': 'url(#arrow-head)' }));
+    // широка невидима смуга — щоб у стрілку легко влучити пальцем
+    const hit = svgEl('path', { class: 'link-hit', d: p.d, 'data-link': key, role: 'button', 'aria-label': name });
+    lines.push(hit);
+    if (l.label) {
+      const g = svgEl('g', { class: 'link-label', 'data-link': key });
+      const w = Math.max(24, l.label.length * 7.6 + 14);
+      g.append(svgEl('rect', { x: p.lx - w / 2, y: p.ly - 11, width: w, height: 22, rx: 6 }));
+      const t = svgEl('text', { x: p.lx, y: p.ly, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
+      t.textContent = l.label;
+      g.append(t);
+      labels.push(g);
+    }
+  }
+  linksG.replaceChildren(...lines);
+  linkLabelsG.replaceChildren(...labels);
+  // підпис стрілки міряємо після появи: ширина тексту відома лише браузеру
+  for (const g of labels) {
+    const t = g.querySelector('text');
+    const r = g.querySelector('rect');
+    if (!t || !r) continue;
+    const w = t.getComputedTextLength() + 14;
+    if (w > 14) {
+      r.setAttribute('x', String(Number(t.getAttribute('x')) - w / 2));
+      r.setAttribute('width', String(w));
+    }
+  }
 }
 
 let loadingItalic = false;
@@ -213,6 +264,12 @@ function render(): void {
   }));
   nodesG.replaceChildren(...items.map(renderNode), ...items.map(renderFold).filter((g) => g !== null));
   dropHintG.replaceChildren();
+  boxesG.replaceChildren(...state.layout.boxes.map((b) => svgEl('rect', {
+    class: 'frame', 'data-frame': b.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 18, stroke: b.color,
+  })));
+  renderLinks();
+  svg.classList.toggle('linking', state.linking !== null);
+  $('link-hint').hidden = state.linking === null;
 
   if (state.selected) svg.setAttribute('aria-activedescendant', 'node-' + state.selected);
   else svg.removeAttribute('aria-activedescendant');
@@ -233,22 +290,38 @@ function applyView(): void {
   const { x, y, k } = state.view;
   viewportG.setAttribute('transform', `translate(${x} ${y}) scale(${k})`);
   $('zoom-level').textContent = Math.round(k * 100) + '%';
+  placeSignature();
   placeTools();
   placeEditor();
+}
+
+/** Підпис роботи — під картою; порожній — запрошення підписати. */
+function placeSignature(): void {
+  const sign = state.root.signature ?? '';
+  signatureBtn.textContent = sign || '✎ Підписати роботу';
+  signatureBtn.classList.toggle('empty', !sign);
+  signatureBtn.setAttribute('aria-label', sign ? `Підпис роботи: ${sign}. Змінити` : 'Підписати роботу');
+  const b = state.layout.bounds;
+  const { x, y, k } = state.view;
+  signatureBtn.style.left = Math.round(x + (b.x + b.w / 2) * k) + 'px';
+  signatureBtn.style.top = Math.round(y + (b.y + b.h) * k + 16) + 'px';
 }
 
 const isNarrow = (): boolean => window.matchMedia('(max-width: 700px)').matches;
 
 // Дії з вузлом: на компʼютері — біля вузла, на телефоні — нижня панель (CSS).
 function placeTools(): void {
-  const node = state.selected && !state.editing && gesture?.type !== 'drag' ? findNode(state.root, state.selected) : null;
+  const node = state.selected && !state.editing && !state.linking && gesture?.type !== 'drag'
+    ? findNode(state.root, state.selected) : null;
   tools.hidden = !node;
   stage.style.setProperty('--tools-h', node && isNarrow() ? tools.offsetHeight + 'px' : '0px');
   if (!node) return;
 
   const isRoot = node === state.root;
-  button('add-sibling').hidden = isRoot;
+  button('add-sibling').hidden = isRoot || Boolean(node.free);
   button('delete-node').disabled = isRoot;
+  button('toggle-box').disabled = isRoot;
+  button('toggle-box').setAttribute('aria-pressed', String(Boolean(node.boxed)));
   for (const sw of swatches.querySelectorAll<HTMLButtonElement>('.swatch')) {
     sw.setAttribute('aria-pressed', String(Number(sw.dataset.color) === node.color));
   }
@@ -276,13 +349,27 @@ function placeTools(): void {
   const below = y + (it.y + it.h) * k + 12;
   const above = y + it.y * k - th - 12;
   // Під вузлом або над ним — де панель не закриває інших вузлів.
-  const covers = (left: number, top: number) => state.layout.items.some((o) => o !== it
-    && x + o.x * k < left + tw && x + (o.x + o.w) * k > left
-    && y + o.y * k < top + th && y + (o.y + o.h) * k > top);
+  // перешкоди в екранних координатах: інші вузли, кружечок згортання цього вузла, підпис
+  const obstacles = state.layout.items.filter((o) => o !== it)
+    .map((o) => ({ l: x + o.x * k, t: y + o.y * k, r: x + (o.x + o.w) * k, b: y + (o.y + o.h) * k }));
+  if (canCollapse(state.root, node)) {
+    const f = foldCenter(it);
+    const r = (FOLD_R + 4) * k;
+    obstacles.push({ l: x + f.x * k - r, t: y + f.y * k - r, r: x + f.x * k + r, b: y + f.y * k + r });
+  }
+  const st = stage.getBoundingClientRect();
+  for (const el of [signatureBtn, ...linkLabelsG.children]) {
+    const sb = el.getBoundingClientRect();
+    obstacles.push({ l: sb.left - st.left, t: sb.top - st.top, r: sb.right - st.left, b: sb.bottom - st.top });
+  }
+  const covered = (left: number, top: number) => obstacles.filter((o) =>
+    o.l < left + tw && o.r > left && o.t < top + th && o.b > top).length;
   const fits = (top: number) => top >= 8 && top + th <= sh - 72;
   const candidates: [number, number][] = [[center, below], [center, above], [aside, below], [aside, above]];
   const fitting = candidates.filter(([, top]) => fits(top));
-  const [left, top] = fitting.find(([l, t]) => !covers(l, t)) ?? fitting[0] ?? [center, clampTop(below)];
+  // де закриває найменше (порівну — перший за порядком: під вузлом по центру)
+  const best = fitting.map(([l, t]) => ({ l, t, n: covered(l, t) })).sort((a, b) => a.n - b.n)[0];
+  const [left, top] = best ? [best.l, best.t] : [center, clampTop(below)];
   tools.style.left = Math.round(left) + 'px';
   tools.style.top = Math.round(top) + 'px';
 }
@@ -445,13 +532,132 @@ function doNewMap(): void {
 
 function doToggleFold(id: string): void {
   const node = findNode(state.root, id);
-  if (!node || node === state.root || !node.children.length) return;
+  if (!node || !canCollapse(state.root, node)) return;
   finishEdit(true);
   // згортання не змінює змісту, але потрапляє в посилання — тож теж скасовується
   change(() => toggleCollapsed(state.root, id));
   state.selected = id;
   render();
 }
+
+function doToggleBox(): void {
+  const id = state.selected;
+  if (!id || id === state.root.id) return;
+  finishEdit(true);
+  change(() => toggleBoxed(state.root, id));
+}
+
+// ---------- окремі вузли ----------
+
+function freeSpot(at: Point): Point {
+  // місце для нового вузла (≈ 160×44) з запасом; зайняте вузлом чи кружечком — шукаємо нижче
+  const taken = state.layout.items.map((o) => ({ l: o.x, t: o.y, r: o.x + o.w, b: o.y + o.h }));
+  for (const it of state.layout.items) {
+    if (!canCollapse(state.root, it.node)) continue;
+    const f = foldCenter(it);
+    taken.push({ l: f.x - FOLD_R, t: f.y - FOLD_R, r: f.x + FOLD_R, b: f.y + FOLD_R });
+  }
+  for (const f of state.layout.boxes) taken.push({ l: f.x, t: f.y, r: f.x + f.w, b: f.y + f.h });
+  const free = (p: Point) => !taken.some((o) => o.l < p.x + 80 + 24 && o.r > p.x - 80 - 24 && o.t < p.y + 22 + 24 && o.b > p.y - 22 - 24);
+  for (let i = 0; i < 40; i += 1) {
+    const p = { x: at.x, y: at.y + i * 30 };
+    if (free(p)) return p;
+  }
+  return at;
+}
+
+function doAddFree(at?: Point): void {
+  finishEdit(true);
+  cancelLinking();
+  const narrowBottom = isNarrow() ? 120 : 0;
+  const target = at ?? freeSpot(toMap({ x: stage.clientWidth / 2, y: (stage.clientHeight - narrowBottom) / 2 }));
+  let created: MapNode | null = null;
+  change(() => { created = addFree(state.root, target); });
+  const node = created as MapNode | null;
+  if (node) { ensureVisible(node.id); startEdit(node.id); }
+}
+
+// ---------- стрілки ----------
+
+function startLinking(): void {
+  const id = state.selected;
+  if (!id) return;
+  finishEdit(true);
+  state.linking = id;
+  render();
+}
+
+function cancelLinking(): void {
+  if (state.linking === null) return;
+  state.linking = null;
+  render();
+}
+
+function finishLinking(targetId: string): void {
+  const from = state.linking;
+  state.linking = null;
+  if (!from || from === targetId) { render(); return; }
+  if (tryChange((root) => addLink(root, from, targetId))) {
+    state.selected = targetId;
+    render();
+    openLinkDialog(from, targetId);
+  } else {
+    render();
+    toast('Така стрілка вже є');
+  }
+}
+
+const linkDialog = $<HTMLDialogElement>('link-dialog');
+const linkLabel = $<HTMLInputElement>('link-label');
+let linkEdit: { from: string; to: string } | null = null;
+
+function openLinkDialog(from: string, to: string): void {
+  const link = findNode(state.root, from)?.links?.find((l) => l.to === to);
+  if (!link) return;
+  finishEdit(true);
+  linkEdit = { from, to };
+  $('link-ends').textContent = linkName(from, to);
+  linkLabel.value = link.label ?? '';
+  linkDialog.showModal();
+  linkLabel.focus();
+}
+
+$('link-form').addEventListener('submit', () => {
+  const ed = linkEdit;
+  if (!ed) return;
+  const current = findNode(state.root, ed.from)?.links?.find((l) => l.to === ed.to)?.label ?? '';
+  if (linkLabel.value.trim() !== current) change(() => setLinkLabel(state.root, ed.from, ed.to, linkLabel.value));
+});
+
+button('link-delete').addEventListener('click', () => {
+  const ed = linkEdit;
+  linkDialog.close();
+  if (!ed) return;
+  change(() => removeLink(state.root, ed.from, ed.to));
+  toast('Стрілку видалено. Повернути — «Скасувати».');
+});
+
+// ---------- підпис роботи ----------
+
+const signatureDialog = $<HTMLDialogElement>('signature-dialog');
+const signatureText = $<HTMLInputElement>('signature-text');
+let reopenShare = false;
+
+function openSignature(): void {
+  finishEdit(true);
+  signatureText.value = state.root.signature ?? '';
+  signatureDialog.showModal();
+  signatureText.focus();
+}
+
+$('signature-form').addEventListener('submit', () => {
+  const before = state.root.signature ?? '';
+  const after = signatureText.value.replace(/\s+/g, ' ').trim();
+  if (after !== before) change(() => setSignature(state.root, after));
+  if (reopenShare) { reopenShare = false; setTimeout(() => void openShare(), 0); }
+});
+// закрили хрестиком — посилання не відкриваємо знову (після «Готово» прапорець уже знято)
+signatureDialog.addEventListener('close', () => { reopenShare = false; });
 
 function doAutoLayout(): void {
   finishEdit(true);
@@ -503,7 +709,7 @@ function fitView(): void {
 interface Point { x: number; y: number }
 interface DropTarget { id: string; position: DropPosition; side?: Side }
 type Gesture =
-  | { type: 'tap' | 'pan'; start: Point; last: Point; nodeId: string | null; foldId: string | null; touch: boolean }
+  | { type: 'tap' | 'pan'; start: Point; last: Point; nodeId: string | null; foldId: string | null; linkKey: string | null; touch: boolean }
   | { type: 'drag'; start: Point; last: Point; nodeId: string; target: DropTarget | null }
   | { type: 'pinch'; dist: number }
   | { type: 'pan-after-pinch' };
@@ -527,11 +733,12 @@ svg.addEventListener('pointerdown', (e) => {
   if (pointers.size === 1) {
     const target = e.target as Element;
     const foldId = target.closest<SVGGElement>('[data-fold]')?.dataset.fold ?? null;
-    const nodeId = foldId ? null : target.closest<SVGGElement>('[data-id]')?.dataset.id ?? null;
+    const linkKey = foldId ? null : target.closest<SVGElement>('[data-link]')?.dataset.link ?? null;
+    const nodeId = foldId || linkKey ? null : target.closest<SVGGElement>('[data-id]')?.dataset.id ?? null;
     const touch = e.pointerType !== 'mouse';
-    gesture = { type: 'tap', start: p, last: p, nodeId, foldId, touch };
+    gesture = { type: 'tap', start: p, last: p, nodeId, foldId, linkKey, touch };
     // на сенсорному екрані вузол перетягують, притримавши палець: звичайний рух — це прокрутка полотна
-    if (touch && nodeId && nodeId !== state.root.id && !state.editing) {
+    if (touch && nodeId && nodeId !== state.root.id && !state.editing && !state.linking) {
       holdTimer = window.setTimeout(() => {
         if (gesture?.type === 'tap' && gesture.nodeId === nodeId) {
           navigator.vibrate?.(15);
@@ -564,7 +771,7 @@ svg.addEventListener('pointermove', (e) => {
     clearTimeout(holdTimer);
     const { nodeId } = gesture;
     // мишею вузол тягнеться одразу; корінь не рухається — тягнемо полотно
-    if (!gesture.touch && nodeId && nodeId !== state.root.id && !state.editing) {
+    if (!gesture.touch && nodeId && nodeId !== state.root.id && !state.editing && !state.linking) {
       startDrag(nodeId, gesture.start);
       moveDrag(p);
       return;
@@ -589,7 +796,10 @@ function endPointer(e: PointerEvent): void {
     if (e.type === 'pointerup') finishDrag(); else cancelDrag();
   } else if (gesture?.type === 'tap' && e.type === 'pointerup') {
     if (gesture.foldId) doToggleFold(gesture.foldId);
-    else onTap(gesture.nodeId);
+    else if (gesture.linkKey && !state.linking) {
+      const [from, to] = gesture.linkKey.split('|');
+      openLinkDialog(from, to);
+    } else onTap(gesture.nodeId, gesture.start);
   }
   if (pointers.size === 0) gesture = null;
   else if (gesture?.type === 'pinch') gesture = { type: 'pan-after-pinch' };
@@ -627,6 +837,7 @@ function dropTargetAt(p: Point, dragId: string): DropTarget | null {
     && !isInside(state.root, o.node.id, dragId));
   if (!it) return null;
   if (it.depth === 0) return { id: it.node.id, position: 'child', side: m.x < it.x + it.w / 2 ? -1 : 1 };
+  if (it.free) return { id: it.node.id, position: 'child' };
   const rel = (m.y - it.y) / it.h;
   return { id: it.node.id, position: rel < 0.25 ? 'before' : rel > 0.75 ? 'after' : 'child' };
 }
@@ -636,11 +847,29 @@ function moveDrag(p: Point): void {
   const { k } = state.view;
   gesture.last = p;
   // разом із вузлом їде його гілка
-  const shift = `translate(${(p.x - gesture.start.x) / k} ${(p.y - gesture.start.y) / k})`;
+  const dx = (p.x - gesture.start.x) / k;
+  const dy = (p.y - gesture.start.y) / k;
+  const shift = `translate(${dx} ${dy})`;
+  const dragId = gesture.nodeId;
+  const inside = (id: string) => isInside(state.root, id, dragId);
+  const moved = (it: LayoutItem): LayoutItem => (inside(it.node.id) ? { ...it, x: it.x + dx, y: it.y + dy } : it);
+  // лінія від батька тягнеться за вузлом
+  const edge = state.layout.edges.find((e) => e.to.node.id === dragId);
+  if (edge) edgesG.querySelector(`[data-to="${dragId}"]`)?.setAttribute('d', edgePath(edge.from, moved(edge.to)).d);
+  // і стрілки, що починаються чи закінчуються в гілці
+  for (const l of state.layout.links) {
+    if (!inside(l.from.node.id) && !inside(l.to.node.id)) continue;
+    const before = linkPath(l.from, l.to);
+    const after = linkPath(moved(l.from), moved(l.to));
+    for (const el of linksG.querySelectorAll(`[data-link="${l.fromId}|${l.toId}"]`)) el.setAttribute('d', after.d);
+    linkLabelsG.querySelector(`[data-link="${l.fromId}|${l.toId}"]`)
+      ?.setAttribute('transform', `translate(${after.lx - before.lx} ${after.ly - before.ly})`);
+  }
   for (const it of state.layout.items) {
-    if (!isInside(state.root, it.node.id, gesture.nodeId)) continue;
+    if (!inside(it.node.id)) continue;
     nodeG(it.node.id)?.setAttribute('transform', shift);
     nodesG.querySelector(`[data-fold="${it.node.id}"]`)?.setAttribute('transform', shift);
+    boxesG.querySelector(`[data-frame="${it.node.id}"]`)?.setAttribute('transform', shift);
     if (it.node.id !== gesture.nodeId) edgesG.querySelector(`[data-to="${it.node.id}"]`)?.setAttribute('transform', shift);
   }
   const target = dropTargetAt(p, gesture.nodeId);
@@ -688,9 +917,27 @@ function finishDrag(): void {
 
 // Дотик до виділеного вузла — редагування; до іншого — виділення.
 // Тож подвійний клік чи дотик теж відкриває редагування.
-function onTap(nodeId: string | null): void {
+let lastEmptyTap = { time: 0, x: 0, y: 0 };
+
+function onTap(nodeId: string | null, at: Point): void {
+  if (state.linking) {
+    if (nodeId) finishLinking(nodeId);
+    else cancelLinking();
+    return;
+  }
   if (state.editing) { finishEdit(true); if (!nodeId) return; }
-  if (!nodeId) { select(null); return; }
+  if (!nodeId) {
+    // подвійний дотик по порожньому місцю — окремий вузол тут
+    const now = Date.now();
+    if (now - lastEmptyTap.time < 450 && Math.hypot(at.x - lastEmptyTap.x, at.y - lastEmptyTap.y) < 30) {
+      lastEmptyTap = { time: 0, x: 0, y: 0 };
+      doAddFree(toMap(at));
+      return;
+    }
+    lastEmptyTap = { time: now, ...at };
+    select(null);
+    return;
+  }
   if (nodeId === state.selected) { startEdit(nodeId); return; }
   select(nodeId);
   svg.focus({ preventScroll: true });
@@ -728,7 +975,7 @@ function navigate(key: Arrow): void {
   let target: LayoutItem | null | undefined = null;
   if (key === 'ArrowRight' || key === 'ArrowLeft') {
     const dir = key === 'ArrowRight' ? 1 : -1;
-    if (it.depth === 0) target = items.find((x) => x.depth === 1 && x.side === dir);
+    if (it.depth === 0) target = items.find((x) => x.depth === 1 && x.side === dir && !x.free);
     else if (it.side === dir) target = items.find((x) => x.parentId === id);
     else if (it.parentId) target = itemOf(it.parentId);
   } else {
@@ -769,6 +1016,7 @@ document.addEventListener('keydown', (e) => {
   if (mod && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if (mod && !e.altKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
 
+  if (state.linking && e.key === 'Escape') { e.preventDefault(); cancelLinking(); return; }
   if (e.target !== svg) return;
   if (!state.selected && NODE_KEYS.includes(e.key)) {
     if (e.key === 'Tab') return; // нічого не виділено — Tab веде далі сторінкою
@@ -834,6 +1082,12 @@ const actions: Record<string, () => void> = {
   share: () => void openShare(),
   fit: fitView,
   'auto-layout': doAutoLayout,
+  'add-link': startLinking,
+  'link-cancel': cancelLinking,
+  'toggle-box': doToggleBox,
+  'add-free': () => doAddFree(),
+  signature: openSignature,
+  'share-sign': () => { reopenShare = true; shareDialog.close(); openSignature(); },
   'zoom-in': centerZoom(1.2),
   'zoom-out': centerZoom(1 / 1.2),
   'fmt-bold': () => doFormat('bold'),
@@ -848,6 +1102,7 @@ for (const [id, fn] of Object.entries(actions)) button(id).addEventListener('cli
 const menu = $<HTMLDialogElement>('menu-dialog');
 const menuActions: Record<string, () => void> = {
   share: actions.share, png: actions['save-png'], fit: fitView, new: doNewMap, maps: () => openMaps(), auto: doAutoLayout,
+  free: () => doAddFree(), sign: openSignature,
 };
 button('more').addEventListener('click', () => { finishEdit(true); menu.showModal(); });
 menu.addEventListener('click', (e) => {
@@ -982,6 +1237,7 @@ async function openShare(): Promise<void> {
     ? `Карта велика: посилання має ${len} символів. Месенджер чи щоденник може його обрізати. Надійніше надіслати зображення.`
     : '';
   button('native-share').hidden = !('share' in navigator);
+  $('share-sign-note').hidden = Boolean(state.root.signature);
   shareDialog.showModal();
   shareInput.focus();
   shareInput.select();
@@ -1029,7 +1285,8 @@ async function importFromHash(): Promise<boolean> {
     const root = await decodeMap(data);
     openMap(newMapId(), root);
     const n = countNodes(root);
-    toast(`Відкрито карту з посилання (${n} ${plural(n, 'вузол', 'вузли', 'вузлів')}). Ваші карти — у «Мої карти».`);
+    const who = root.signature ? `, підпис: ${root.signature}` : '';
+    toast(`Відкрито карту з посилання (${n} ${plural(n, 'вузол', 'вузли', 'вузлів')}${who}). Ваші карти — у «Мої карти».`);
   } catch (err) {
     console.error(err);
     toast('Посилання пошкоджене: карту не вдалося відкрити.');
