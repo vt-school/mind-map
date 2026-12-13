@@ -1,22 +1,36 @@
 // Карта в посиланні: модель → компактний JSON → deflate-raw → base64url.
-// Формат: #m=1.<дані>. Вузол — масив [текст, колір, діти, бік, формат]:
+// Формат: #m=1.<дані>. Вузол — масив
+//   [текст, колір, діти, бік, прапорці, стрілки, місце, підпис]:
 //   колір -1 = білий; бік (1 / -1) є лише в гілок першого рівня, інакше 0;
-//   прапорці — бітова маска (див. packFlags): форматування й згортання, є лише якщо не 0.
-// Хвостові поля необовʼязкові, тож посилання без форматування не змінилися.
+//   прапорці — бітова маска: форматування, згортання, рамка, окремий вузол;
+//   стрілки — номери вузлів-цілей у порядку обходу (вузол, потім його діти),
+//     з підписом — [номер, "підпис"];
+//   місце — [x, y] окремого вузла; підпис — лише в кореня; підпис рамки — у вузла з рамкою.
+// Хвостові поля необовʼязкові, тож старі посилання не змінилися.
+// Ручні зсуви вузлів у посилання не йдуть: там карта розкладається автоматично.
 // Формат уже в обігу: змінюючи його, лишай читання старих посилань.
 
-import { makeNode, isColor, isSide, cleanFormat, MAX_TEXT, type MapNode, type TextFormat } from './model';
+import {
+  makeNode, isColor, isSide, cleanFormat, walk, pruneLinks, MAX_TEXT, MAX_LABEL, MAX_SIGNATURE, MAX_BOX_LABEL,
+  type MapNode, type MapLink, type TextFormat,
+} from './model';
 
 export const HASH_PREFIX = '#m=';
 const VERSION = '1';
 /** Довше — попереджаємо, що месенджер може обрізати посилання. */
 export const LONG_LINK = 4000;
 
-type Packed = [text: string, color: number, children?: Packed[], side?: number, format?: number];
+type PackedLink = number | [number, string];
+type Packed = [
+  text: string, color: number, children?: Packed[] | 0, side?: number, flags?: number,
+  links?: PackedLink[] | 0, pos?: [number, number] | 0, signature?: string | 0, boxLabel?: string | 0,
+];
 
 // Біти: 1 — жирний, 2 — явно не жирний, 4 — курсив, 8 — підкреслений,
-// 16 — менший розмір, 32 — більший, 64 — гілку згорнуто.
+// 16 — менший розмір, 32 — більший, 64 — гілку згорнуто, 128 — рамка, 256 — окремий вузол.
 const COLLAPSED = 64;
+const BOXED = 128;
+const FREE = 256;
 export function packFormat(f: TextFormat | undefined): number {
   if (!f) return 0;
   return (f.bold === true ? 1 : 0) | (f.bold === false ? 2 : 0) | (f.italic ? 4 : 0)
@@ -34,29 +48,82 @@ export function unpackFormat(bits: unknown): TextFormat | undefined {
   });
 }
 
-function pack(node: MapNode): Packed {
-  const flags = packFormat(node.format) | (node.collapsed ? COLLAPSED : 0);
-  const arr: Packed = [node.text, node.color ?? -1, node.children.map(pack), node.side ?? 0, flags];
-  // хвостові порожні поля не пишемо: так коротше, і старі посилання мають той самий вигляд
-  const isEmpty = (v: unknown) => v === 0 || (Array.isArray(v) && v.length === 0);
-  while (arr.length > 2 && isEmpty(arr[arr.length - 1])) arr.pop();
-  return arr;
+function packTree(root: MapNode): Packed {
+  const index = new Map<string, number>();
+  walk(root, (n) => { index.set(n.id, index.size); });
+  const isEmpty = (v: unknown) => v === 0 || v === '' || (Array.isArray(v) && v.length === 0);
+
+  function pack(node: MapNode, depth: number): Packed {
+    const flags = packFormat(node.format) | (node.collapsed ? COLLAPSED : 0)
+      | (node.boxed ? BOXED : 0) | (node.free ? FREE : 0);
+    const links: PackedLink[] = (node.links ?? []).flatMap((l) => {
+      const i = index.get(l.to);
+      if (i === undefined) return [];
+      return [l.label ? [i, l.label] as [number, string] : i];
+    });
+    const arr: Packed = [
+      node.text, node.color ?? -1, node.children.map((c) => pack(c, depth + 1)), node.side ?? 0, flags,
+      links, node.free && node.pos ? [node.pos.x, node.pos.y] : 0, depth === 0 ? node.signature ?? 0 : 0,
+      node.boxed ? node.boxLabel ?? 0 : 0,
+    ];
+    // хвостові порожні поля не пишемо: так коротше, і старі посилання мають той самий вигляд
+    while (arr.length > 2 && isEmpty(arr[arr.length - 1])) arr.pop();
+    return arr;
+  }
+  return pack(root, 0);
 }
 
-function unpack(arr: unknown, depth = 0): MapNode {
-  if (!Array.isArray(arr) || depth > 50) throw new Error('Некоректні дані');
-  const [text, color, children = [], side, format] = arr as unknown[];
-  if (!Array.isArray(children)) throw new Error('Некоректні дані');
-  const node = makeNode(
-    String(text ?? '').slice(0, MAX_TEXT),
-    isColor(color) ? color : null,
-    children.map((ch) => unpack(ch, depth + 1)),
-  );
-  if (depth === 1 && isSide(side)) node.side = side;
-  const f = unpackFormat(format);
-  if (f) node.format = f;
-  if (Number.isInteger(format) && (format as number) & COLLAPSED && node.children.length) node.collapsed = true;
-  return node;
+function unpackTree(data: unknown): MapNode {
+  const nodes: MapNode[] = [];
+  const pending: [MapNode, unknown[]][] = [];
+
+  function unpack(arr: unknown, depth: number): MapNode {
+    if (!Array.isArray(arr) || depth > 50) throw new Error('Некоректні дані');
+    const [text, color, children = [], side, flags, links, pos, signature, boxLabel] = arr as unknown[];
+    const kids = children === 0 ? [] : children;
+    if (!Array.isArray(kids)) throw new Error('Некоректні дані');
+    const node = makeNode(String(text ?? '').slice(0, MAX_TEXT), isColor(color) ? color : null);
+    nodes.push(node); // номер вузла — порядок обходу, як у packTree
+    node.children = kids.map((ch) => unpack(ch, depth + 1));
+    const bits = Number.isInteger(flags) ? flags as number : 0;
+    if (depth === 1 && isSide(side)) node.side = side;
+    const f = unpackFormat(bits);
+    if (f) node.format = f;
+    if (bits & COLLAPSED && node.children.length) node.collapsed = true;
+    if (bits & BOXED && depth > 0) {
+      node.boxed = true;
+      if (typeof boxLabel === 'string' && boxLabel.trim()) node.boxLabel = boxLabel.trim().slice(0, MAX_BOX_LABEL);
+    }
+    if (bits & FREE && depth === 1) {
+      node.free = true;
+      delete node.side;
+      if (Array.isArray(pos) && Number.isFinite(pos[0]) && Number.isFinite(pos[1])) {
+        node.pos = { x: Math.round(pos[0]), y: Math.round(pos[1]) };
+      }
+    }
+    if (depth === 0 && typeof signature === 'string' && signature.trim()) {
+      node.signature = signature.trim().slice(0, MAX_SIGNATURE);
+    }
+    if (Array.isArray(links) && links.length) pending.push([node, links]);
+    return node;
+  }
+
+  const root = unpack(data, 0);
+  for (const [node, links] of pending) {
+    const list: MapLink[] = [];
+    for (const l of links) {
+      const [i, label] = Array.isArray(l) ? l : [l, ''];
+      const target = Number.isInteger(i) ? nodes[i as number] : undefined;
+      if (!target) continue;
+      const link: MapLink = { to: target.id };
+      const text = typeof label === 'string' ? label.trim().slice(0, MAX_LABEL) : '';
+      if (text) link.label = text;
+      list.push(link);
+    }
+    if (list.length) node.links = list;
+  }
+  pruneLinks(root);
+  return root;
 }
 
 async function streamBytes(bytes: Uint8Array<ArrayBuffer>, transform: CompressionStream | DecompressionStream): Promise<Uint8Array<ArrayBuffer>> {
@@ -81,7 +148,7 @@ function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
 }
 
 export async function encodeMap(root: MapNode): Promise<string> {
-  const json = new TextEncoder().encode(JSON.stringify(pack(root)));
+  const json = new TextEncoder().encode(JSON.stringify(packTree(root)));
   const packed = await streamBytes(json, new CompressionStream('deflate-raw'));
   return VERSION + '.' + toBase64Url(packed);
 }
@@ -90,7 +157,7 @@ export async function decodeMap(data: string): Promise<MapNode> {
   const dot = data.indexOf('.');
   if (dot < 0 || data.slice(0, dot) !== VERSION) throw new Error('Невідома версія посилання');
   const bytes = await streamBytes(fromBase64Url(data.slice(dot + 1)), new DecompressionStream('deflate-raw'));
-  return unpack(JSON.parse(new TextDecoder().decode(bytes)));
+  return unpackTree(JSON.parse(new TextDecoder().decode(bytes)));
 }
 
 export async function makeShareUrl(root: MapNode, base: string = location.href): Promise<string> {

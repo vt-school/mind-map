@@ -21,6 +21,10 @@
   <symbol id="i-sibling" viewBox="0 0 24 24"><path d="M2 12h3M5 6v12M5 6h3M5 18h3"/><rect x="8" y="3" width="13" height="6" rx="1.5"/><rect x="8" y="15" width="13" height="6" rx="1.5" stroke-dasharray="2.5 2"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
   <symbol id="i-tidy" viewBox="0 0 24 24"><rect x="2" y="10" width="7" height="4" rx="1"/><rect x="15" y="4" width="7" height="4" rx="1"/><rect x="15" y="16" width="7" height="4" rx="1"/><path d="M9 12h3M12 6v12M12 6h3M12 18h3"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 18c3-9 9-12 15-12" stroke-dasharray="3 2.5"/><path d="m14 3 5 3-3 5"/></symbol>
+  <symbol id="i-frame" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="4" stroke-dasharray="3 2.5"/><rect x="6" y="9" width="12" height="6" rx="1.5"/></symbol>
+  <symbol id="i-free" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="3" stroke-dasharray="3 2.5"/><path d="M12 9v6M9 12h6"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
   <symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
@@ -35,16 +39,21 @@
   <button type="button" class="icon-btn" id="undo" aria-label="Скасувати" title="Скасувати (Ctrl+Z)" disabled><svg class="i"><use href="#i-undo"/></svg></button>
   <button type="button" class="icon-btn" id="redo" aria-label="Повторити" title="Повторити (Ctrl+Shift+Z)" disabled><svg class="i"><use href="#i-redo"/></svg></button>
   <div class="spacer"></div>
-  <button type="button" class="btn wide-only" id="my-maps" aria-haspopup="dialog"><svg class="i"><use href="#i-maps"/></svg>Мої карти</button>
-  <button type="button" class="btn wide-only" id="new-map"><svg class="i"><use href="#i-new"/></svg>Нова карта</button>
-  <button type="button" class="btn wide-only" id="save-png"><svg class="i"><use href="#i-image"/></svg>Зберегти як зображення</button>
-  <button type="button" class="btn primary wide-only" id="share"><svg class="i"><use href="#i-link"/></svg>Поділитися посиланням</button>
+  <button type="button" class="btn wide-only" id="my-maps" aria-haspopup="dialog" title="Мої карти"><svg class="i"><use href="#i-maps"/></svg><span class="lbl">Мої карти</span></button>
+  <button type="button" class="btn wide-only" id="new-map" title="Нова карта"><svg class="i"><use href="#i-new"/></svg><span class="lbl">Нова карта</span></button>
+  <button type="button" class="btn wide-only" id="save-png" title="Зберегти як зображення"><svg class="i"><use href="#i-image"/></svg><span class="lbl">Зберегти як зображення</span></button>
+  <button type="button" class="btn primary wide-only" id="share"><svg class="i"><use href="#i-link"/></svg><span>Поділитися<span class="lbl"> посиланням</span></span></button>
   <button type="button" class="icon-btn narrow-only" id="more" aria-label="Ще" aria-haspopup="dialog"><svg class="i"><use href="#i-more"/></svg></button>
 </header>
 
 <main class="stage" id="stage">
   <svg id="canvas" class="canvas" tabindex="0" role="tree" aria-label="Карта знань" aria-describedby="keys-help">
-    <g id="viewport"><g id="edges"></g><g id="nodes"></g><g id="drop-hint"></g></g>
+    <defs>
+      <marker id="arrow-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0 0 10 5 0 10z" fill="#475569"/>
+      </marker>
+    </defs>
+    <g id="viewport"><g id="boxes"></g><g id="edges"></g><g id="links"></g><g id="nodes"></g><g id="link-labels"></g><g id="drop-hint"></g></g>
   </svg>
   <p id="keys-help" class="visually-hidden">Стрілки — перехід між вузлами. Tab — дочірній вузол, Enter — сусідній, F2 — змінити текст, Delete — видалити, пробіл — згорнути чи розгорнути гілку, Alt зі стрілками вгору чи вниз — переставити вузол, Ctrl+B, Ctrl+I, Ctrl+U — жирний, курсив, підкреслений.</p>
 
@@ -57,6 +66,7 @@
   <div class="node-tools" id="node-tools" role="toolbar" aria-label="Дії з вузлом" hidden>
     <button type="button" class="tool accent" id="add-child" aria-label="Додати дочірній вузол" title="Додати дочірній вузол (Tab)"><svg class="i"><use href="#i-child"/></svg><span class="cap" aria-hidden="true">Дочірній</span></button>
     <button type="button" class="tool accent" id="add-sibling" aria-label="Додати сусідній вузол" title="Додати сусідній вузол (Enter)"><svg class="i"><use href="#i-sibling"/></svg><span class="cap" aria-hidden="true">Сусідній</span></button>
+    <button type="button" class="tool" id="add-link" aria-label="Стрілка до іншого вузла" title="Стрілка до іншого вузла"><svg class="i"><use href="#i-arrow"/></svg><span class="cap" aria-hidden="true">Стрілка</span></button>
     <button type="button" class="tool" id="delete-node" aria-label="Видалити вузол" title="Видалити вузол (Delete)"><svg class="i"><use href="#i-trash"/></svg><span class="cap" aria-hidden="true">Видалити</span></button>
     <div class="sep" aria-hidden="true"></div>
     <div class="fmt" role="group" aria-label="Форматування тексту">
@@ -65,10 +75,18 @@
       <button type="button" class="tool fmt-btn" id="fmt-underline" aria-label="Підкреслений" title="Підкреслений (Ctrl+U)" aria-pressed="false"><u aria-hidden="true">Ч</u></button>
       <button type="button" class="tool fmt-btn" id="fmt-smaller" aria-label="Менший текст" title="Менший текст"><span aria-hidden="true" class="a-small">A−</span></button>
       <button type="button" class="tool fmt-btn" id="fmt-bigger" aria-label="Більший текст" title="Більший текст"><span aria-hidden="true" class="a-big">A+</span></button>
+      <button type="button" class="tool fmt-btn" id="toggle-box" aria-label="Рамка навколо гілки" title="Рамка навколо гілки" aria-pressed="false"><svg class="i"><use href="#i-frame"/></svg></button>
     </div>
     <div class="sep" aria-hidden="true"></div>
     <div class="swatches" id="swatches" role="group" aria-label="Колір вузла"></div>
   </div>
+
+  <div class="link-hint" id="link-hint" role="status" hidden>
+    <span>Торкніться вузла, до якого веде стрілка</span>
+    <button type="button" class="btn" id="link-cancel">Скасувати</button>
+  </div>
+
+  <button type="button" class="signature" id="signature" aria-haspopup="dialog"></button>
 
   <p class="status wide-only" id="status" role="status">Збережено на цьому пристрої</p>
 
@@ -76,6 +94,7 @@
     <button type="button" class="icon-btn wide-only" id="zoom-out" aria-label="Зменшити" title="Зменшити"><svg class="i"><use href="#i-minus"/></svg></button>
     <span class="zoom-level wide-only" id="zoom-level" aria-live="off">100%</span>
     <button type="button" class="icon-btn wide-only" id="zoom-in" aria-label="Збільшити" title="Збільшити"><svg class="i"><use href="#i-plus"/></svg></button>
+    <button type="button" class="icon-btn" id="add-free" aria-label="Додати окремий вузол" title="Додати окремий вузол (або двічі торкніться порожнього місця)"><svg class="i"><use href="#i-free"/></svg></button>
     <button type="button" class="icon-btn" id="auto-layout" hidden aria-label="Розкласти автоматично" title="Розкласти автоматично: повернути пересунуті вузли на місця"><svg class="i"><use href="#i-tidy"/></svg></button>
     <button type="button" class="btn fit" id="fit" aria-label="Показати всю карту" title="Показати всю карту"><svg class="i"><use href="#i-fit"/></svg><span class="wide-only">Показати всю карту</span></button>
   </div>
@@ -93,6 +112,10 @@
     <button type="button" class="btn primary" id="copy-link">Копіювати</button>
   </div>
   <p class="hint" id="share-info" aria-live="polite"></p>
+  <div class="note" id="share-sign-note" hidden>
+    <p>Робота не підписана — учитель не знатиме, чия вона.</p>
+    <button type="button" class="btn" id="share-sign"><svg class="i"><use href="#i-pen"/></svg>Підписати роботу</button>
+  </div>
   <button type="button" class="btn" id="native-share" hidden><svg class="i"><use href="#i-send"/></svg>Надіслати…</button>
   <div class="warn" id="share-warn" hidden>
     <p id="share-warn-text"></p>
@@ -105,6 +128,8 @@
   <button type="button" class="menu-item" data-action="maps"><span class="mi-icon"><svg class="i"><use href="#i-maps"/></svg></span><span><b>Мої карти</b><small>Усі карти на цьому пристрої</small></span></button>
   <button type="button" class="menu-item" data-action="share"><span class="mi-icon"><svg class="i"><use href="#i-link"/></svg></span><span><b>Поділитися посиланням</b><small>Учитель побачить карту й зможе змінювати свою копію</small></span></button>
   <button type="button" class="menu-item" data-action="png"><span class="mi-icon"><svg class="i"><use href="#i-image"/></svg></span><span><b>Зберегти як зображення</b><small>Картинка PNG з усією картою</small></span></button>
+  <button type="button" class="menu-item" data-action="free"><span class="mi-icon"><svg class="i"><use href="#i-free"/></svg></span><span><b>Окремий вузол</b><small>Вузол без лінії до центру</small></span></button>
+  <button type="button" class="menu-item" data-action="sign"><span class="mi-icon"><svg class="i"><use href="#i-pen"/></svg></span><span><b>Підпис роботи</b><small>Імʼя та клас під картою</small></span></button>
   <button type="button" class="menu-item" data-action="auto" id="menu-auto"><span class="mi-icon"><svg class="i"><use href="#i-tidy"/></svg></span><span><b>Розкласти автоматично</b><small>Повернути пересунуті вузли на місця</small></span></button>
   <button type="button" class="menu-item" data-action="fit"><span class="mi-icon"><svg class="i"><use href="#i-fit"/></svg></span><span><b>Показати всю карту</b><small>Вмістити карту в екран</small></span></button>
   <button type="button" class="menu-item" data-action="new"><span class="mi-icon"><svg class="i"><use href="#i-new"/></svg></span><span><b>Нова карта</b><small>Поточна лишиться в «Мої карти»</small></span></button>
@@ -119,6 +144,50 @@
   <p class="hint">Карти зберігаються лише в цьому браузері на цьому пристрої.</p>
   <ul class="maps-list" id="maps-list" aria-label="Список карт"></ul>
   <button type="button" class="btn primary" id="maps-new"><svg class="i"><use href="#i-new"/></svg>Нова карта</button>
+</dialog>
+
+<dialog id="signature-dialog" class="dialog" aria-labelledby="signature-title">
+  <div class="dialog-head">
+    <h2 id="signature-title">Підпис роботи</h2>
+    <button type="button" class="icon-btn plain" data-close aria-label="Закрити"><svg class="i"><use href="#i-close"/></svg></button>
+  </div>
+  <form method="dialog" id="signature-form">
+    <label for="signature-text">Імʼя та клас</label>
+    <input id="signature-text" maxlength="80" autocomplete="name" enterkeyhint="done" placeholder="Напр., Олена Коваль, 7-Б">
+    <p class="hint">Підпис видно під картою, на зображенні й у посиланні.</p>
+    <button type="submit" class="btn primary">Готово</button>
+  </form>
+</dialog>
+
+<dialog id="frame-dialog" class="dialog" aria-labelledby="frame-title">
+  <div class="dialog-head">
+    <h2 id="frame-title">Рамка</h2>
+    <button type="button" class="icon-btn plain" data-close aria-label="Закрити"><svg class="i"><use href="#i-close"/></svg></button>
+  </div>
+  <form method="dialog" id="frame-form">
+    <label for="frame-label">Підпис рамки</label>
+    <input id="frame-label" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="Напр., Частини рослини">
+    <div class="row">
+      <button type="submit" class="btn primary">Готово</button>
+      <button type="button" class="btn danger" id="frame-remove"><svg class="i"><use href="#i-trash"/></svg>Прибрати рамку</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="link-dialog" class="dialog" aria-labelledby="link-title">
+  <div class="dialog-head">
+    <h2 id="link-title">Стрілка</h2>
+    <button type="button" class="icon-btn plain" data-close aria-label="Закрити"><svg class="i"><use href="#i-close"/></svg></button>
+  </div>
+  <p class="hint" id="link-ends"></p>
+  <form method="dialog" id="link-form">
+    <label for="link-label">Підпис стрілки</label>
+    <input id="link-label" maxlength="60" autocomplete="off" enterkeyhint="done" placeholder="Напр., бо, тому, впливає на">
+    <div class="row">
+      <button type="submit" class="btn primary">Готово</button>
+      <button type="button" class="btn danger" id="link-delete"><svg class="i"><use href="#i-trash"/></svg>Видалити стрілку</button>
+    </div>
+  </form>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

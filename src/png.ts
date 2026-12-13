@@ -1,6 +1,6 @@
 // PNG малюємо на canvas з моделі, а не знімком сторінки.
 
-import { layoutMap, edgePath, edgeStyle, fontString, loadFonts, usesItalic } from './layout';
+import { layoutMap, edgePath, edgeStyle, linkPath, fontString, loadFonts, usesItalic, FONT_FAMILY, LINK_COLOR } from './layout';
 import { PALETTE, type MapNode } from './model';
 
 const MARGIN = 40;
@@ -13,9 +13,10 @@ export function nodeFill(node: MapNode): string {
 export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ blob: Blob; width: number; height: number }> {
   await loadFonts(usesItalic(root));
   // на зображенні — уся карта, навіть згорнуті гілки
-  const { items, edges, bounds } = layoutMap(root, { expandAll: true });
+  const { items, edges, boxes, links, bounds } = layoutMap(root, { expandAll: true });
+  const signH = root.signature ? 40 : 0; // підпис роботи — під картою
   const w = bounds.w + MARGIN * 2;
-  const h = bounds.h + MARGIN * 2;
+  const h = bounds.h + MARGIN * 2 + signH;
   const k = Math.min(scale, Math.sqrt(MAX_AREA / (w * h)));
 
   const canvas = document.createElement('canvas');
@@ -28,6 +29,18 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
   g.fillStyle = '#ffffff';
   g.fillRect(bounds.x - MARGIN, bounds.y - MARGIN, w, h);
 
+  for (const b of boxes) {
+    g.beginPath();
+    g.roundRect(b.x, b.y, b.w, b.h, 18);
+    g.fillStyle = 'rgba(255, 255, 255, 0.6)';
+    g.fill();
+    g.setLineDash([8, 6]);
+    g.lineWidth = 2;
+    g.strokeStyle = b.color;
+    g.stroke();
+    g.setLineDash([]);
+  }
+
   g.lineCap = 'round';
   for (const e of edges) {
     const p = edgePath(e.from, e.to);
@@ -36,8 +49,30 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
     g.lineWidth = st.width;
     g.beginPath();
     g.moveTo(p.x1, p.y1);
-    g.bezierCurveTo(p.mx, p.y1, p.mx, p.y2, p.x2, p.y2);
+    g.bezierCurveTo(p.c1x, p.c1y, p.c2x, p.c2y, p.x2, p.y2);
     g.stroke();
+  }
+
+  const labels: { text: string; x: number; y: number }[] = [];
+  for (const l of links) {
+    const p = linkPath(l.from, l.to);
+    g.strokeStyle = LINK_COLOR;
+    g.fillStyle = LINK_COLOR;
+    g.lineWidth = 2;
+    g.setLineDash([7, 5]);
+    g.beginPath();
+    g.moveTo(p.x1, p.y1);
+    g.quadraticCurveTo(p.cx, p.cy, p.x2, p.y2);
+    g.stroke();
+    g.setLineDash([]);
+    // наконечник
+    g.beginPath();
+    g.moveTo(p.x2, p.y2);
+    g.lineTo(p.x2 - 12 * Math.cos(p.angle - 0.45), p.y2 - 12 * Math.sin(p.angle - 0.45));
+    g.lineTo(p.x2 - 12 * Math.cos(p.angle + 0.45), p.y2 - 12 * Math.sin(p.angle + 0.45));
+    g.closePath();
+    g.fill();
+    if (l.label) labels.push({ text: l.label, x: p.lx, y: p.ly });
   }
 
   for (const it of items) {
@@ -65,6 +100,43 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
     });
   }
 
+  // підписи рамок — на верхній лінії рамки, зліва
+  g.textBaseline = 'middle';
+  g.textAlign = 'left';
+  g.font = `700 13px ${FONT_FAMILY}`;
+  for (const b of boxes) {
+    if (!b.label) continue;
+    const tw = g.measureText(b.label).width;
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.roundRect(b.x + 14, b.y - 10, tw + 16, 20, 6);
+    g.fill();
+    g.strokeStyle = b.color;
+    g.lineWidth = 1.5;
+    g.stroke();
+    g.fillStyle = b.color;
+    g.fillText(b.label, b.x + 22, b.y);
+  }
+
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = `400 14px ${FONT_FAMILY}`;
+  for (const lb of labels) {
+    const half = g.measureText(lb.text).width / 2 + 6;
+    g.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    g.beginPath();
+    g.roundRect(lb.x - half, lb.y - 11, half * 2, 22, 6);
+    g.fill();
+    g.fillStyle = '#334155';
+    g.fillText(lb.text, lb.x, lb.y);
+  }
+
+  if (root.signature) {
+    g.font = `400 16px ${FONT_FAMILY}`;
+    g.fillStyle = '#374151';
+    g.fillText(root.signature, bounds.x + bounds.w / 2, bounds.y + bounds.h + MARGIN / 2 + signH / 2);
+  }
+
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('Не вдалося створити PNG');
   return { blob, width: canvas.width, height: canvas.height };
@@ -72,7 +144,8 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
 
 export function fileName(root: MapNode): string {
   const base = root.text.trim().replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').replace(/\s+/g, ' ').slice(0, 60).trim();
-  return (base || 'Карта знань') + '.png';
+  const sign = (root.signature ?? '').replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').trim().slice(0, 40);
+  return (base || 'Карта знань') + (sign ? ' — ' + sign : '') + '.png';
 }
 
 export async function downloadPng(root: MapNode): Promise<void> {

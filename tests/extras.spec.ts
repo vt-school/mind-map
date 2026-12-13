@@ -1,0 +1,309 @@
+import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import {
+  openEditor, node, button, typeText, selectNode, buildPlants, fit, fromMenu,
+} from './helpers';
+import { decodeMap } from '../src/share';
+import type { MapNode } from '../src/model';
+
+test.beforeEach(async ({ page }) => {
+  await openEditor(page);
+});
+
+const root = (page: Page): Promise<MapNode> => page.evaluate(() => JSON.parse(JSON.stringify(window.mindMap.root)));
+const byText = (n: MapNode, text: string): MapNode | null =>
+  n.text === text ? n : n.children.map((c) => byText(c, text)).find(Boolean) ?? null;
+
+async function sharedMap(page: Page, isMobile: boolean): Promise<MapNode> {
+  await fromMenu(page, isMobile, 'Поділитися посиланням');
+  const dialog = page.getByRole('dialog', { name: 'Поділитися посиланням' });
+  const field = dialog.getByLabel('Посилання на карту');
+  await expect(field).toHaveValue(/#m=1\./);
+  const map = await decodeMap((await field.inputValue()).split('#m=')[1]);
+  await dialog.getByRole('button', { name: 'Закрити' }).click();
+  return map;
+}
+
+const boxOf = async (page: Page, name: string) => {
+  const b = await node(page, name).locator('rect.box').boundingBox();
+  if (!b) throw new Error('Немає вузла ' + name);
+  return b;
+};
+
+// ---------- підпис ----------
+
+test('підпис роботи: під картою, на зображенні, у посиланні', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await button(page, 'Підписати роботу').click();
+  const dialog = page.getByRole('dialog', { name: 'Підпис роботи' });
+  await dialog.getByLabel('Імʼя та клас').fill('Олена Коваль, 7-Б');
+  await dialog.getByRole('button', { name: 'Готово' }).click();
+  await expect(page.getByRole('button', { name: 'Підпис роботи: Олена Коваль, 7-Б. Змінити' })).toBeVisible();
+  expect((await root(page)).signature).toBe('Олена Коваль, 7-Б');
+
+  expect((await sharedMap(page, isMobile)).signature).toBe('Олена Коваль, 7-Б');
+
+  const download = page.waitForEvent('download');
+  await fromMenu(page, isMobile, 'Зберегти як зображення');
+  expect((await download).suggestedFilename()).toBe('Рослини — Олена Коваль, 7-Б.png');
+
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+  await expect(page.getByRole('button', { name: /Підпис роботи: Олена Коваль/ })).toBeVisible();
+});
+
+test('поділитися без підпису: нагадування й підпис просто з діалогу', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await fromMenu(page, isMobile, 'Поділитися посиланням');
+  const share = page.getByRole('dialog', { name: 'Поділитися посиланням' });
+  await expect(share.getByText('Робота не підписана')).toBeVisible();
+  await share.getByRole('button', { name: 'Підписати роботу' }).click();
+  const sign = page.getByRole('dialog', { name: 'Підпис роботи' });
+  await sign.getByLabel('Імʼя та клас').fill('Іван, 6-А');
+  await sign.getByLabel('Імʼя та клас').press('Enter');
+  // діалог поділитися відкривається знову — вже з підписаною картою
+  await expect(share).toBeVisible();
+  await expect(share.getByText('Робота не підписана')).toBeHidden();
+  const url = await share.getByLabel('Посилання на карту').inputValue();
+  expect((await decodeMap(url.split('#m=')[1])).signature).toBe('Іван, 6-А');
+});
+
+// ---------- рамка ----------
+
+test('рамка навколо гілки: охоплює гілку, не налазить на сусідні, іде в посилання', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await selectNode(page, 'Будова');
+  const toggle = button(page, 'Рамка навколо гілки');
+  await toggle.click();
+  await page.getByRole('dialog', { name: 'Рамка' }).getByRole('button', { name: 'Готово' }).click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await fit(page);
+  const frame = await page.locator('rect.frame').boundingBox();
+  if (!frame) throw new Error('Немає рамки');
+  for (const name of ['Будова', 'корінь', 'листок']) {
+    const b = await boxOf(page, name);
+    expect(b.x).toBeGreaterThan(frame.x);
+    expect(b.y).toBeGreaterThan(frame.y);
+    expect(b.x + b.width).toBeLessThan(frame.x + frame.width);
+    expect(b.y + b.height).toBeLessThan(frame.y + frame.height);
+  }
+  for (const name of ['Рослини', 'Значення', 'кисень']) {
+    const b = await boxOf(page, name);
+    const inside = b.x < frame.x + frame.width && b.x + b.width > frame.x && b.y < frame.y + frame.height && b.y + b.height > frame.y;
+    expect(inside, name).toBe(false);
+  }
+  expect(byText(await sharedMap(page, isMobile), 'Будова')?.boxed).toBe(true);
+  await button(page, 'Скасувати').click();
+  await expect(page.locator('rect.frame')).toHaveCount(0);
+});
+
+test('підпис рамки: над гілкою, змінюється дотиком, іде в посилання; «Прибрати рамку»', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await selectNode(page, 'Будова');
+  await button(page, 'Рамка навколо гілки').click();
+  const dialog = page.getByRole('dialog', { name: 'Рамка' });
+  await dialog.getByLabel('Підпис рамки').fill('Частини рослини');
+  await dialog.getByLabel('Підпис рамки').press('Enter');
+  await expect(dialog).toBeHidden();
+  const label = page.locator('.frame-label');
+  await expect(label).toHaveText('Частини рослини');
+  expect(byText(await root(page), 'Будова')?.boxLabel).toBe('Частини рослини');
+  expect(byText(await sharedMap(page, isMobile), 'Будова')?.boxLabel).toBe('Частини рослини');
+
+  // підпис не налазить на вузли гілки
+  await fit(page);
+  const lb = await label.boundingBox();
+  for (const name of ['Будова', 'корінь', 'листок']) {
+    const b = await boxOf(page, name);
+    const overlap = (lb?.x ?? 0) < b.x + b.width && (lb?.x ?? 0) + (lb?.width ?? 0) > b.x
+      && (lb?.y ?? 0) < b.y + b.height && (lb?.y ?? 0) + (lb?.height ?? 0) > b.y;
+    expect(overlap, name).toBe(false);
+  }
+
+  await page.mouse.click(5, 300); // зняти виділення, щоб панель не заважала
+  await label.click();
+  await expect(dialog.getByLabel('Підпис рамки')).toHaveValue('Частини рослини');
+  await dialog.getByRole('button', { name: 'Прибрати рамку' }).click();
+  await expect(page.locator('rect.frame')).toHaveCount(0);
+  expect(byText(await root(page), 'Будова')?.boxLabel).toBeUndefined();
+  await button(page, 'Скасувати').click();
+  await expect(label).toHaveText('Частини рослини');
+});
+
+test('білий колір: гілка без кольору, лінія сіра', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'Будова');
+  const white = button(page, 'Білий');
+  await expect(white).toHaveAttribute('aria-pressed', 'false');
+  await white.click();
+  await expect(white).toHaveAttribute('aria-pressed', 'true');
+  const map = await root(page);
+  expect(byText(map, 'Будова')?.color).toBeNull();
+  expect(byText(map, 'корінь')?.color).toBeNull();
+  const id = byText(map, 'Будова')?.id;
+  await expect(page.locator(`.edge[data-to="${id}"]`)).toHaveAttribute('stroke', '#9ca3af');
+});
+
+test('у центрального вузла рамки немає', async ({ page }) => {
+  await expect(button(page, 'Рамка навколо гілки')).toBeDisabled();
+});
+
+// ---------- стрілки ----------
+
+test('стрілка між гілками: з підписом, змінюється, видаляється, іде в посилання', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await selectNode(page, 'листок');
+  await button(page, 'Стрілка до іншого вузла').click();
+  await expect(page.getByText('Торкніться вузла, до якого веде стрілка')).toBeVisible();
+  await node(page, 'кисень').click();
+  const dialog = page.getByRole('dialog', { name: 'Стрілка' });
+  await expect(dialog.getByText('Стрілка «листок» → «кисень»')).toBeVisible();
+  await dialog.getByLabel('Підпис стрілки').fill('дає');
+  await dialog.getByRole('button', { name: 'Готово' }).click();
+  await expect(page.getByText('Торкніться вузла')).toBeHidden();
+
+  const arrow = page.getByRole('button', { name: 'Стрілка «листок» → «кисень» (дає)' });
+  await expect(arrow).toHaveCount(1);
+  await expect(page.locator('.link-label text')).toHaveText('дає');
+
+  const shared = await sharedMap(page, isMobile);
+  const kysen = byText(shared, 'кисень');
+  expect(byText(shared, 'листок')?.links).toEqual([{ to: kysen?.id, label: 'дає' }]);
+
+  // дотик до підпису відкриває стрілку; видаляємо, «Скасувати» повертає
+  await page.locator('.link-label').click();
+  await dialog.getByRole('button', { name: 'Видалити стрілку' }).click();
+  await expect(arrow).toHaveCount(0);
+  await button(page, 'Скасувати').click();
+  await expect(arrow).toHaveCount(1);
+
+  // видалили вузол-ціль — стрілка зникає разом з ним
+  await selectNode(page, 'кисень');
+  await button(page, 'Видалити вузол').click();
+  await expect(page.locator('.link')).toHaveCount(0);
+  expect(byText(await root(page), 'листок')?.links).toBeUndefined();
+});
+
+test('режим стрілки скасовується дотиком до порожнього місця', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'листок');
+  await button(page, 'Стрілка до іншого вузла').click();
+  await expect(page.getByText('Торкніться вузла, до якого веде стрілка')).toBeVisible();
+  await page.mouse.click(30, 200);
+  await expect(page.getByText('Торкніться вузла, до якого веде стрілка')).toBeHidden();
+  await expect(page.locator('.link')).toHaveCount(0);
+});
+
+test('стрілка до вузла в згорнутій гілці веде до самої гілки', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  await button(page, 'Стрілка до іншого вузла').click();
+  await node(page, 'кисень').click();
+  await page.getByRole('dialog', { name: 'Стрілка' }).getByRole('button', { name: 'Готово' }).click();
+  await selectNode(page, 'Значення');
+  await page.getByRole('button', { name: 'Згорнути гілку «Значення»' }).click();
+  await expect(page.getByRole('button', { name: 'Стрілка «корінь» → «кисень»' })).toHaveCount(1);
+  await expect(node(page, 'кисень')).toHaveCount(0);
+});
+
+// ---------- окремі вузли ----------
+
+test('окремий вузол: без лінії до центру, рухається, прикріплюється перетягуванням', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await button(page, 'Додати окремий вузол').click();
+  await typeText(page, 'Цікаво');
+  const free = byText(await root(page), 'Цікаво');
+  expect(free?.free).toBe(true);
+  const id = free?.id ?? '';
+  await expect(page.locator(`.edge[data-to="${id}"]`)).toHaveCount(0);
+  await selectNode(page, 'Цікаво');
+  await expect(button(page, 'Додати сусідній вузол')).toBeHidden();
+  await button(page, 'Додати дочірній вузол').click();
+  await typeText(page, 'факт');
+
+  const shared = await sharedMap(page, isMobile);
+  const sharedFree = byText(shared, 'Цікаво');
+  expect(sharedFree?.free).toBe(true);
+  expect(sharedFree?.pos).toEqual(free?.pos);
+  expect(sharedFree?.children.map((c) => c.text)).toEqual(['факт']);
+
+  if (isMobile) return; // перетягування пальцем перевірено в features.spec.ts
+  await fit(page);
+  const b = await boxOf(page, 'Цікаво');
+  const start = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 60, start.y + 40, { steps: 8 });
+  await page.mouse.up();
+  const moved = byText(await root(page), 'Цікаво');
+  expect(moved?.free).toBe(true);
+  expect(moved?.pos?.x).not.toBe(free?.pos?.x);
+
+  // кинули на вузол дерева — стає звичайною гілкою
+  await fit(page);
+  const from = await boxOf(page, 'Цікаво');
+  const to = await boxOf(page, 'Значення');
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+  await page.mouse.up();
+  const attached = byText(await root(page), 'Значення');
+  expect(attached?.children.map((c) => c.text)).toEqual(['кисень', 'Цікаво']);
+  expect(byText(await root(page), 'Цікаво')?.free).toBeUndefined();
+});
+
+test('подвійний клік по порожньому місцю — окремий вузол там', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'мишею');
+  await page.mouse.click(300, 300);
+  await page.mouse.click(300, 300);
+  await typeText(page, 'Ідея');
+  const b = await boxOf(page, 'Ідея');
+  expect(Math.abs(b.x + b.width / 2 - 300)).toBeLessThan(10);
+});
+
+// ---------- згортання центру ----------
+
+test('центральний вузол згортає всі гілки, окремі вузли лишаються', async ({ page }) => {
+  await buildPlants(page);
+  await button(page, 'Додати окремий вузол').click();
+  await typeText(page, 'Окремо');
+  await selectNode(page, 'Рослини');
+  await page.getByRole('button', { name: 'Згорнути усі гілки «Рослини»' }).click();
+  await expect(page.getByRole('treeitem')).toHaveCount(2);
+  await expect(node(page, 'Окремо')).toHaveCount(1);
+  await expect(node(page, 'Рослини')).toHaveAttribute('aria-expanded', 'false');
+  await page.getByRole('button', { name: 'Розгорнути усі гілки «Рослини» (5 вузлів)' }).click();
+  await expect(page.getByRole('treeitem')).toHaveCount(7);
+});
+
+// ---------- шапка на iPad ----------
+
+test('на iPad усі кнопки шапки вміщуються', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'розмір вікна задаємо самі');
+  for (const width of [744, 820, 1024, 1180]) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const name of ['Мої карти', 'Нова карта', 'Зберегти як зображення', 'Поділитися посиланням']) {
+      const b = await button(page, name).boundingBox();
+      expect(b, `${name} при ${width}`).not.toBeNull();
+      expect((b?.x ?? 0) + (b?.width ?? 0), `${name} при ${width}`).toBeLessThanOrEqual(width);
+    }
+  }
+});
+
+// ---------- старі дані ----------
+
+test('PNG із рамкою, стрілкою й підписом малюється', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await selectNode(page, 'Будова');
+  await button(page, 'Рамка навколо гілки').click();
+  const frame = page.getByRole('dialog', { name: 'Рамка' });
+  await frame.getByLabel('Підпис рамки').fill('Частини');
+  await frame.getByRole('button', { name: 'Готово' }).click();
+  await button(page, 'Стрілка до іншого вузла').click();
+  await node(page, 'Значення').click();
+  await page.getByRole('dialog', { name: 'Стрілка' }).getByRole('button', { name: 'Готово' }).click();
+  const download = page.waitForEvent('download');
+  await fromMenu(page, isMobile, 'Зберегти як зображення');
+  const buf = await readFile(await (await download).path());
+  expect(buf.subarray(1, 4).toString()).toBe('PNG');
+});

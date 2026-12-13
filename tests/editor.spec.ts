@@ -11,7 +11,7 @@ test('нова карта: один вузол «Тема», у кореня н�
   await expect(button(page, 'Додати дочірній вузол')).toBeVisible();
   await expect(button(page, 'Додати сусідній вузол')).toBeHidden();
   await expect(button(page, 'Видалити вузол')).toBeDisabled();
-  await expect(page.getByRole('group', { name: 'Колір вузла' }).getByRole('button')).toHaveCount(8);
+  await expect(page.getByRole('group', { name: 'Колір вузла' }).getByRole('button')).toHaveCount(9); // білий і 8 кольорів
   await expect(button(page, 'Скасувати')).toBeDisabled();
 });
 
