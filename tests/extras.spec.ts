@@ -34,10 +34,17 @@ const boxOf = async (page: Page, name: string) => {
 
 test('підпис роботи: під картою, на зображенні, у посиланні', async ({ page, isMobile }) => {
   await buildPlants(page);
-  await button(page, 'Підписати роботу').click();
-  const dialog = page.getByRole('dialog', { name: 'Підпис роботи' });
-  await dialog.getByLabel('Імʼя та клас').fill('Олена Коваль, 7-Б');
-  await dialog.getByRole('button', { name: 'Готово' }).click();
+  const btn = button(page, 'Підписати роботу');
+  const at = await btn.boundingBox();
+  await btn.click();
+  // поле стоїть на місці кнопки
+  const input = page.getByLabel('Імʼя та клас');
+  await expect(input).toBeFocused();
+  const field = await input.boundingBox();
+  expect(Math.abs((field?.x ?? 0) - (at?.x ?? 0))).toBeLessThan(2);
+  await input.fill('Олена Коваль, 7-Б');
+  await input.press('Enter');
+  await expect(input).toBeHidden();
   await expect(page.getByRole('button', { name: 'Підпис роботи: Олена Коваль, 7-Б. Змінити' })).toBeVisible();
   expect((await root(page)).signature).toBe('Олена Коваль, 7-Б');
 
@@ -50,6 +57,39 @@ test('підпис роботи: під картою, на зображенні,
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.getByRole('button', { name: /Підпис роботи: Олена Коваль/ })).toBeVisible();
+
+  // Escape — без змін
+  await page.getByRole('button', { name: /Підпис роботи: Олена Коваль/ }).click();
+  await page.getByLabel('Імʼя та клас').fill('інше');
+  await page.getByLabel('Імʼя та клас').press('Escape');
+  expect((await root(page)).signature).toBe('Олена Коваль, 7-Б');
+});
+
+test('підпис — у лівому нижньому куті екрана й не налазить на вузли', async ({ page }) => {
+  await buildPlants(page);
+  const sign = button(page, 'Підписати роботу');
+  const stage = await page.locator('#stage').boundingBox();
+  const at = await sign.boundingBox();
+  expect((at?.x ?? 0) - (stage?.x ?? 0)).toBeLessThan(24);
+  expect((stage?.y ?? 0) + (stage?.height ?? 0) - ((at?.y ?? 0) + (at?.height ?? 0))).toBeLessThan(240);
+
+  // тягнемо карту так, щоб центральний вузол опинився в лівому нижньому куті
+  await page.mouse.click(5, 300); // зняти виділення
+  const c = await boxOf(page, 'Рослини');
+  const from = { x: c.x + c.width + 120, y: c.y - 80 }; // порожнє місце
+  const target = { x: (stage?.x ?? 0) + 70, y: (stage?.y ?? 0) + (stage?.height ?? 0) - 90 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + target.x - (c.x + c.width / 2), from.y + target.y - (c.y + c.height / 2), { steps: 10 });
+  await page.mouse.up();
+  const sb = await sign.boundingBox();
+  for (const name of ['Рослини', 'Будова', 'Значення', 'корінь', 'листок', 'кисень']) {
+    const b = await node(page, name).locator('rect.box').boundingBox();
+    if (!b || !sb) continue;
+    const overlap = sb.x < b.x + b.width && sb.x + sb.width > b.x && sb.y < b.y + b.height && sb.y + sb.height > b.y;
+    expect(overlap, name).toBe(false);
+  }
+  expect((sb?.x ?? 0) - (stage?.x ?? 0)).toBeLessThan(24);
 });
 
 test('поділитися без підпису: нагадування й підпис просто з діалогу', async ({ page, isMobile }) => {
@@ -58,9 +98,9 @@ test('поділитися без підпису: нагадування й пі
   const share = page.getByRole('dialog', { name: 'Поділитися посиланням' });
   await expect(share.getByText('Робота не підписана')).toBeVisible();
   await share.getByRole('button', { name: 'Підписати роботу' }).click();
-  const sign = page.getByRole('dialog', { name: 'Підпис роботи' });
-  await sign.getByLabel('Імʼя та клас').fill('Іван, 6-А');
-  await sign.getByLabel('Імʼя та клас').press('Enter');
+  await expect(share).toBeHidden();
+  await page.getByLabel('Імʼя та клас').fill('Іван, 6-А');
+  await page.getByLabel('Імʼя та клас').press('Enter');
   // діалог поділитися відкривається знову — вже з підписаною картою
   await expect(share).toBeVisible();
   await expect(share.getByText('Робота не підписана')).toBeHidden();
@@ -75,7 +115,10 @@ test('рамка навколо гілки: охоплює гілку, не на
   await selectNode(page, 'Будова');
   const toggle = button(page, 'Рамка навколо гілки');
   await toggle.click();
-  await page.getByRole('dialog', { name: 'Рамка' }).getByRole('button', { name: 'Готово' }).click();
+  await button(page, 'Обвести рамкою').click();
+  await page.getByLabel('Підпис рамки').press('Enter');
+  await expect(page.locator('rect.frame.selected')).toHaveCount(1);
+  await selectNode(page, 'Будова');
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await fit(page);
   const frame = await page.locator('rect.frame').boundingBox();
@@ -101,10 +144,13 @@ test('підпис рамки: над гілкою, змінюється дот�
   await buildPlants(page);
   await selectNode(page, 'Будова');
   await button(page, 'Рамка навколо гілки').click();
-  const dialog = page.getByRole('dialog', { name: 'Рамка' });
-  await dialog.getByLabel('Підпис рамки').fill('Частини рослини');
-  await dialog.getByLabel('Підпис рамки').press('Enter');
-  await expect(dialog).toBeHidden();
+  await button(page, 'Обвести рамкою').click();
+  // поле підпису стоїть на місці підпису, на верхній лінії рамки
+  const input = page.getByLabel('Підпис рамки');
+  await expect(input).toBeFocused();
+  await input.fill('Частини рослини');
+  await input.press('Enter');
+  await expect(input).toBeHidden();
   const label = page.locator('.frame-label');
   await expect(label).toHaveText('Частини рослини');
   expect(byText(await root(page), 'Будова')?.boxLabel).toBe('Частини рослини');
@@ -120,14 +166,20 @@ test('підпис рамки: над гілкою, змінюється дот�
     expect(overlap, name).toBe(false);
   }
 
-  await page.mouse.click(5, 300); // зняти виділення, щоб панель не заважала
+  // перший дотик — меню рамки, другий — підпис на місці
+  await page.mouse.click(5, 300);
   await label.click();
-  await expect(dialog.getByLabel('Підпис рамки')).toHaveValue('Частини рослини');
-  await dialog.getByRole('button', { name: 'Прибрати рамку' }).click();
+  await expect(page.getByRole('toolbar', { name: 'Дії з рамкою' })).toBeVisible();
+  await label.click();
+  await expect(input).toHaveValue('Частини рослини');
+  await input.fill('Частини');
+  await input.press('Enter');
+  await expect(label).toHaveText('Частини');
+  await button(page, 'Прибрати рамку').click();
   await expect(page.locator('rect.frame')).toHaveCount(0);
   expect(byText(await root(page), 'Будова')?.boxLabel).toBeUndefined();
   await button(page, 'Скасувати').click();
-  await expect(label).toHaveText('Частини рослини');
+  await expect(label).toHaveText('Частини');
 });
 
 test('білий колір: гілка без кольору, лінія сіра', async ({ page }) => {
@@ -156,10 +208,11 @@ test('стрілка між гілками: з підписом, змінюєт�
   await button(page, 'Стрілка до іншого вузла').click();
   await expect(page.getByText('Торкніться вузла, до якого веде стрілка')).toBeVisible();
   await node(page, 'кисень').click();
-  const dialog = page.getByRole('dialog', { name: 'Стрілка' });
-  await expect(dialog.getByText('Стрілка «листок» → «кисень»')).toBeVisible();
-  await dialog.getByLabel('Підпис стрілки').fill('дає');
-  await dialog.getByRole('button', { name: 'Готово' }).click();
+  // нова стрілка одразу пропонує підпис — поле посередині стрілки
+  const input = page.getByLabel('Підпис стрілки');
+  await expect(input).toBeFocused();
+  await input.fill('дає');
+  await input.press('Enter');
   await expect(page.getByText('Торкніться вузла')).toBeHidden();
 
   const arrow = page.getByRole('button', { name: 'Стрілка «листок» → «кисень» (дає)' });
@@ -170,9 +223,11 @@ test('стрілка між гілками: з підписом, змінюєт�
   const kysen = byText(shared, 'кисень');
   expect(byText(shared, 'листок')?.links).toEqual([{ to: kysen?.id, label: 'дає' }]);
 
-  // дотик до підпису відкриває стрілку; видаляємо, «Скасувати» повертає
+  // дотик до підпису — меню стрілки; видаляємо, «Скасувати» повертає
+  await page.mouse.click(5, 300);
   await page.locator('.link-label').click();
-  await dialog.getByRole('button', { name: 'Видалити стрілку' }).click();
+  await expect(page.getByRole('toolbar', { name: 'Дії зі стрілкою' })).toBeVisible();
+  await button(page, 'Видалити стрілку').click();
   await expect(arrow).toHaveCount(0);
   await button(page, 'Скасувати').click();
   await expect(arrow).toHaveCount(1);
@@ -182,6 +237,47 @@ test('стрілка між гілками: з підписом, змінюєт�
   await button(page, 'Видалити вузол').click();
   await expect(page.locator('.link')).toHaveCount(0);
   expect(byText(await root(page), 'листок')?.links).toBeUndefined();
+});
+
+test('меню стрілки: напрямок, підпис на місці, кілька стрілок від вузла', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await selectNode(page, 'листок');
+  await button(page, 'Стрілка до іншого вузла').click();
+  await node(page, 'кисень').click();
+  await page.getByLabel('Підпис стрілки').press('Enter');
+  // ще одна стрілка від того самого вузла
+  await selectNode(page, 'листок');
+  await button(page, 'Стрілка до іншого вузла').click();
+  await node(page, 'Значення').click();
+  await page.getByLabel('Підпис стрілки').fill('для');
+  await page.getByLabel('Підпис стрілки').press('Enter');
+  await expect(page.locator('path.link')).toHaveCount(2);
+
+  const tools = page.getByRole('toolbar', { name: 'Дії зі стрілкою' });
+  await expect(tools).toBeVisible();
+  const line = page.locator('path.link[data-link$="|' + byText(await root(page), 'Значення')?.id + '"]');
+  await expect(line).toHaveAttribute('marker-end', /arrow-head/);
+  await tools.getByRole('button', { name: 'Стрілка в обидва боки' }).click();
+  await expect(line).toHaveAttribute('marker-start', /arrow-head/);
+  await expect(line).toHaveAttribute('marker-end', /arrow-head/);
+  await tools.getByRole('button', { name: 'Стрілка назад' }).click();
+  await expect(line).toHaveAttribute('marker-start', /arrow-head/);
+  await expect(line).not.toHaveAttribute('marker-end', /.+/);
+  await tools.getByRole('button', { name: 'Лінія без стрілки' }).click();
+  await expect(line).not.toHaveAttribute('marker-start', /.+/);
+  await expect(tools.getByRole('button', { name: 'Лінія без стрілки' })).toHaveAttribute('aria-pressed', 'true');
+
+  // кнопка «Підпис» відкриває поле на місці
+  await tools.getByRole('button', { name: 'Підпис' }).click();
+  await expect(page.getByLabel('Підпис стрілки')).toHaveValue('для');
+  await page.getByLabel('Підпис стрілки').press('Escape');
+
+  const shared = await sharedMap(page, isMobile);
+  const links = byText(shared, 'листок')?.links ?? [];
+  expect(links.map((l) => l.dir ?? null)).toEqual([null, 'none']);
+  expect(links[1].label).toBe('для');
+  await button(page, 'Скасувати').click();
+  expect(byText(await root(page), 'листок')?.links?.[1].dir).toBe('back');
 });
 
 test('режим стрілки скасовується дотиком до порожнього місця', async ({ page }) => {
@@ -199,7 +295,7 @@ test('стрілка до вузла в згорнутій гілці веде �
   await selectNode(page, 'корінь');
   await button(page, 'Стрілка до іншого вузла').click();
   await node(page, 'кисень').click();
-  await page.getByRole('dialog', { name: 'Стрілка' }).getByRole('button', { name: 'Готово' }).click();
+  await page.getByLabel('Підпис стрілки').press('Enter');
   await selectNode(page, 'Значення');
   await page.getByRole('button', { name: 'Згорнути гілку «Значення»' }).click();
   await expect(page.getByRole('button', { name: 'Стрілка «корінь» → «кисень»' })).toHaveCount(1);
@@ -290,20 +386,151 @@ test('на iPad усі кнопки шапки вміщуються', async ({ p
   }
 });
 
+// ---------- рамка на кілька вузлів ----------
+
+test('рамка на кілька сусідніх вузлів: вибір дотиками, підсвітка з дочірніми, посилання', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  await button(page, 'Рамка навколо гілки').click();
+  await expect(page.locator('#group-bar')).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Дії з вузлом' })).toBeHidden();
+  await node(page, 'листок').click();
+  await expect(page.locator('#group-count')).toContainText('Вибрано 2 вузли');
+  // повторний дотик знімає вибір, ще один — повертає
+  await node(page, 'листок').click();
+  await expect(page.locator('#group-count')).toContainText('Вибрано 1 вузол');
+  await node(page, 'листок').click();
+  await button(page, 'Обвести рамкою').click();
+  await page.getByLabel('Підпис рамки').fill('Органи');
+  await page.getByLabel('Підпис рамки').press('Enter');
+  await expect(page.getByRole('button', { name: 'Рамка навколо «корінь», «листок» (Органи)' })).toHaveCount(1);
+  await fit(page);
+  const frame = await page.locator('rect.frame').boundingBox();
+  if (!frame) throw new Error('Немає рамки');
+  for (const name of ['корінь', 'листок']) {
+    const b = await boxOf(page, name);
+    expect(b.y).toBeGreaterThan(frame.y);
+    expect(b.y + b.height).toBeLessThan(frame.y + frame.height);
+  }
+  for (const name of ['Будова', 'Рослини']) {
+    const b = await boxOf(page, name);
+    const inside = b.x < frame.x + frame.width && b.x + b.width > frame.x && b.y < frame.y + frame.height && b.y + b.height > frame.y;
+    expect(inside, name).toBe(false);
+  }
+  const shared = byText(await sharedMap(page, isMobile), 'корінь');
+  expect(shared?.boxed).toBe(true);
+  expect(shared?.boxSpan).toBe(2);
+});
+
+test('вибраний вузол підсвічує й свої дочірні; рамка обводить усю гілку', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'Будова');
+  await button(page, 'Рамка навколо гілки').click();
+  for (const name of ['Будова', 'корінь', 'листок']) await expect(node(page, name)).toHaveClass(/picked/);
+  await expect(node(page, 'Значення')).not.toHaveClass(/picked/);
+  await button(page, 'Скасувати вибір').click();
+  await expect(page.locator('#group-bar')).toBeHidden();
+  await expect(node(page, 'корінь')).not.toHaveClass(/picked/);
+});
+
+test('вузли з різних гілок однією рамкою не обвести', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  await button(page, 'Рамка навколо гілки').click();
+  await node(page, 'кисень').click();
+  await button(page, 'Обвести рамкою').click();
+  await expect(page.getByText('Однією рамкою можна обвести лише сусідні вузли')).toBeVisible();
+  await expect(page.locator('rect.frame')).toHaveCount(0);
+  await expect(page.locator('#group-bar')).toBeVisible();
+});
+
+test('Ctrl + клік вибирає кілька вузлів', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'на телефоні немає клавіатури');
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  await node(page, 'листок').click({ modifiers: ['Control'] });
+  await expect(page.locator('#group-count')).toContainText('Вибрано 2 вузли');
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Підпис рамки').press('Enter');
+  expect(byText(await root(page), 'корінь')?.boxSpan).toBe(2);
+});
+
+test('видалили перший вузол рамки — рамка лишається на решті', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  await button(page, 'Рамка навколо гілки').click();
+  await node(page, 'листок').click();
+  await button(page, 'Обвести рамкою').click();
+  await page.getByLabel('Підпис рамки').press('Enter');
+  await selectNode(page, 'корінь');
+  await button(page, 'Видалити вузол').click();
+  await expect(page.locator('rect.frame')).toHaveCount(1);
+  expect(byText(await root(page), 'листок')?.boxed).toBe(true);
+});
+
 // ---------- старі дані ----------
 
 test('PNG із рамкою, стрілкою й підписом малюється', async ({ page, isMobile }) => {
   await buildPlants(page);
   await selectNode(page, 'Будова');
   await button(page, 'Рамка навколо гілки').click();
-  const frame = page.getByRole('dialog', { name: 'Рамка' });
-  await frame.getByLabel('Підпис рамки').fill('Частини');
-  await frame.getByRole('button', { name: 'Готово' }).click();
+  await button(page, 'Обвести рамкою').click();
+  await page.getByLabel('Підпис рамки').fill('Частини');
+  await page.getByLabel('Підпис рамки').press('Enter');
+  await selectNode(page, 'Будова');
   await button(page, 'Стрілка до іншого вузла').click();
   await node(page, 'Значення').click();
-  await page.getByRole('dialog', { name: 'Стрілка' }).getByRole('button', { name: 'Готово' }).click();
+  await page.getByLabel('Підпис стрілки').press('Enter');
   const download = page.waitForEvent('download');
   await fromMenu(page, isMobile, 'Зберегти як зображення');
   const buf = await readFile(await (await download).path());
   expect(buf.subarray(1, 4).toString()).toBe('PNG');
+});
+
+// ---------- темна тема ----------
+
+test('темна тема: кнопка вмикає, вибір зберігається; без вибору — як у системі', async ({ page }) => {
+  const html = page.locator('html');
+  const theme = button(page, 'Темна тема');
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  await expect(theme).toHaveAttribute('aria-pressed', 'false');
+  await theme.click();
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await expect(theme).toHaveAttribute('aria-pressed', 'true');
+  const bg = await page.locator('#stage').evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg).toBe('rgb(11, 17, 32)');
+  await page.reload();
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await theme.click();
+  await expect(html).toHaveAttribute('data-theme', 'light');
+
+  // без власного вибору — за налаштуванням системи
+  await page.evaluate(() => localStorage.removeItem('mind-map:theme'));
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.reload();
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(html).toHaveAttribute('data-theme', 'light');
+});
+
+test('PNG у кольорах теми: у темній — темне тло', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  const corner = async () => {
+    const download = page.waitForEvent('download');
+    await fromMenu(page, isMobile, 'Зберегти як зображення');
+    const b64 = (await readFile(await (await download).path())).toString('base64');
+    return page.evaluate(async (data) => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + data;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = 4; c.height = 4;
+      const g = c.getContext('2d');
+      g?.drawImage(img, 0, 0);
+      return Array.from(g?.getImageData(1, 1, 1, 1).data ?? []).slice(0, 3);
+    }, b64);
+  };
+  expect(await corner()).toEqual([255, 255, 255]);
+  await button(page, 'Темна тема').click();
+  expect(await corner()).toEqual([11, 17, 32]);
 });

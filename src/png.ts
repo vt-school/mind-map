@@ -1,6 +1,6 @@
 // PNG малюємо на canvas з моделі, а не знімком сторінки.
 
-import { layoutMap, edgePath, edgeStyle, linkPath, fontString, loadFonts, usesItalic, FONT_FAMILY, LINK_COLOR } from './layout';
+import { layoutMap, edgePath, edgeStyle, linkPath, fontString, loadFonts, usesItalic, FONT_FAMILY } from './layout';
 import { PALETTE, type MapNode } from './model';
 
 const MARGIN = 40;
@@ -10,7 +10,15 @@ export function nodeFill(node: MapNode): string {
   return node.color == null ? '#ffffff' : PALETTE[node.color].fill;
 }
 
-export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ blob: Blob; width: number; height: number }> {
+/** Кольори зображення під тему редактора; вузли однакові в обох темах. */
+const THEMES = {
+  light: { bg: '#ffffff', frame: 'rgba(255, 255, 255, 0.6)', link: '#475569', labelBg: 'rgba(255, 255, 255, 0.92)', labelInk: '#334155', sign: '#374151' },
+  dark: { bg: '#0b1120', frame: 'rgba(255, 255, 255, 0.04)', link: '#94a3b8', labelBg: 'rgba(15, 23, 42, 0.92)', labelInk: '#e2e8f0', sign: '#e5e7eb' },
+} as const;
+export type PngTheme = keyof typeof THEMES;
+
+export async function renderPng(root: MapNode, { scale = 2, theme = 'light' as PngTheme } = {}): Promise<{ blob: Blob; width: number; height: number }> {
+  const c = THEMES[theme];
   await loadFonts(usesItalic(root));
   // на зображенні — уся карта, навіть згорнуті гілки
   const { items, edges, boxes, links, bounds } = layoutMap(root, { expandAll: true });
@@ -26,13 +34,13 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
   if (!g) throw new Error('Canvas недоступний');
   g.scale(k, k);
   g.translate(MARGIN - bounds.x, MARGIN - bounds.y);
-  g.fillStyle = '#ffffff';
+  g.fillStyle = c.bg;
   g.fillRect(bounds.x - MARGIN, bounds.y - MARGIN, w, h);
 
   for (const b of boxes) {
     g.beginPath();
     g.roundRect(b.x, b.y, b.w, b.h, 18);
-    g.fillStyle = 'rgba(255, 255, 255, 0.6)';
+    g.fillStyle = c.frame;
     g.fill();
     g.setLineDash([8, 6]);
     g.lineWidth = 2;
@@ -56,8 +64,8 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
   const labels: { text: string; x: number; y: number }[] = [];
   for (const l of links) {
     const p = linkPath(l.from, l.to);
-    g.strokeStyle = LINK_COLOR;
-    g.fillStyle = LINK_COLOR;
+    g.strokeStyle = c.link;
+    g.fillStyle = c.link;
     g.lineWidth = 2;
     g.setLineDash([7, 5]);
     g.beginPath();
@@ -65,13 +73,17 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
     g.quadraticCurveTo(p.cx, p.cy, p.x2, p.y2);
     g.stroke();
     g.setLineDash([]);
-    // наконечник
-    g.beginPath();
-    g.moveTo(p.x2, p.y2);
-    g.lineTo(p.x2 - 12 * Math.cos(p.angle - 0.45), p.y2 - 12 * Math.sin(p.angle - 0.45));
-    g.lineTo(p.x2 - 12 * Math.cos(p.angle + 0.45), p.y2 - 12 * Math.sin(p.angle + 0.45));
-    g.closePath();
-    g.fill();
+    // наконечники: за напрямком стрілки
+    const head = (x: number, y: number, angle: number) => {
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x - 12 * Math.cos(angle - 0.45), y - 12 * Math.sin(angle - 0.45));
+      g.lineTo(x - 12 * Math.cos(angle + 0.45), y - 12 * Math.sin(angle + 0.45));
+      g.closePath();
+      g.fill();
+    };
+    if (l.dir !== 'back' && l.dir !== 'none') head(p.x2, p.y2, p.angle);
+    if (l.dir === 'back' || l.dir === 'both') head(p.x1, p.y1, Math.atan2(p.y1 - p.cy, p.x1 - p.cx));
     if (l.label) labels.push({ text: l.label, x: p.lx, y: p.ly });
   }
 
@@ -123,18 +135,20 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
   g.font = `400 14px ${FONT_FAMILY}`;
   for (const lb of labels) {
     const half = g.measureText(lb.text).width / 2 + 6;
-    g.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    g.fillStyle = c.labelBg;
     g.beginPath();
     g.roundRect(lb.x - half, lb.y - 11, half * 2, 22, 6);
     g.fill();
-    g.fillStyle = '#334155';
+    g.fillStyle = c.labelInk;
     g.fillText(lb.text, lb.x, lb.y);
   }
 
   if (root.signature) {
+    // як у редакторі — зліва внизу, під картою
     g.font = `400 16px ${FONT_FAMILY}`;
-    g.fillStyle = '#374151';
-    g.fillText(root.signature, bounds.x + bounds.w / 2, bounds.y + bounds.h + MARGIN / 2 + signH / 2);
+    g.fillStyle = c.sign;
+    g.textAlign = 'left';
+    g.fillText(root.signature, bounds.x, bounds.y + bounds.h + MARGIN / 2 + signH / 2);
   }
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
@@ -148,8 +162,8 @@ export function fileName(root: MapNode): string {
   return (base || 'Карта знань') + (sign ? ' — ' + sign : '') + '.png';
 }
 
-export async function downloadPng(root: MapNode): Promise<void> {
-  const { blob } = await renderPng(root);
+export async function downloadPng(root: MapNode, theme: PngTheme = 'light'): Promise<void> {
+  const { blob } = await renderPng(root, { theme });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
