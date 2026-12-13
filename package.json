@@ -1,0 +1,13 @@
+{
+  "name": "mind-map",
+  "private": true,
+  "description": "Карта знань — простий редактор карт знань українською",
+  "type": "module",
+  "scripts": {
+    "start": "node tests/server.mjs",
+    "test": "playwright test --trace off"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

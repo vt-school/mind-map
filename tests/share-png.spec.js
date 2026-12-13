@@ -1,0 +1,136 @@
+import { test, expect } from '@playwright/test';
+import { openEditor, node, button, buildPlants, mapOf } from './helpers.js';
+
+async function openShareDialog(page, isMobile) {
+  if (isMobile) {
+    await button(page, 'Ще').click();
+    await page.getByRole('dialog', { name: 'Ще' }).getByRole('button', { name: /Поділитися посиланням/ }).click();
+  } else {
+    await button(page, 'Поділитися посиланням').click();
+  }
+  const dialog = page.getByRole('dialog', { name: 'Поділитися посиланням' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+test('кодування посилання: туди й назад без втрат', async ({ page }) => {
+  await openEditor(page);
+  const result = await page.evaluate(async () => {
+    const { encodeMap, decodeMap } = await import('./js/share.js');
+    const { makeNode } = await import('./js/model.js');
+    const strip = (n) => ({ text: n.text, color: n.color, side: n.side, children: n.children.map(strip) });
+    const root = makeNode('Україна — ґанок, їжак, є! 😀 "лапки" & <теги>', null, []);
+    for (let i = 0; i < 6; i += 1) {
+      const branch = makeNode(`Гілка ${i + 1}`, i, []);
+      branch.side = i < 4 ? 1 : -1;
+      for (let j = 0; j < 5; j += 1) branch.children.push(makeNode(`Підпункт ${i + 1}.${j + 1} про щось`, i, []));
+      root.children.push(branch);
+    }
+    const data = await encodeMap(root);
+    const back = await decodeMap(data);
+    return { same: JSON.stringify(strip(back)) === JSON.stringify(strip(root)), length: data.length, nodes: 37, safe: /^[\w.-]+$/.test(data) };
+  });
+  expect(result.same).toBe(true);
+  expect(result.safe).toBe(true);
+  // 37 вузлів — у межах 1–2 тис. символів, як і планували
+  expect(result.length).toBeLessThan(2000);
+});
+
+test('пошкоджене посилання не ламає редактор', async ({ page }) => {
+  await openEditor(page, '/#m=1.zzzz');
+  await expect(page.getByRole('status').filter({ hasText: 'Посилання пошкоджене' })).toBeVisible();
+  await expect(node(page, 'Тема')).toHaveCount(1);
+});
+
+test('поділитися посиланням: інший відкриває карту й може її змінювати', async ({ page, browser, isMobile }, testInfo) => {
+  await openEditor(page);
+  await buildPlants(page);
+  const dialog = await openShareDialog(page, isMobile);
+  const url = await dialog.getByLabel('Посилання на карту').inputValue();
+  expect(url).toMatch(/#m=1\./);
+  await expect(dialog.getByText(/Довжина посилання/)).toBeVisible();
+  await expect(dialog.getByText(/Карта велика/)).toBeHidden();
+  const original = await mapOf(page);
+
+  // «учитель» зі своєю картою відкриває посилання
+  const teacher = await browser.newContext(testInfo.project.use);
+  const tp = await teacher.newPage();
+  await openEditor(tp);
+  await tp.evaluate(() => localStorage.clear());
+  await openEditor(tp, url);
+  expect(await mapOf(tp)).toEqual(original);
+  await expect(tp).not.toHaveURL(/#m=/);
+  // копію можна змінювати, а «Скасувати» повертає його власну карту
+  await node(tp, 'кисень').click();
+  await button(tp, 'Видалити вузол').click();
+  await expect(node(tp, 'кисень')).toHaveCount(0);
+  await button(tp, 'Скасувати').click();
+  await button(tp, 'Скасувати').click();
+  await expect(node(tp, 'Тема')).toHaveCount(1);
+  await teacher.close();
+
+  // карта учня не змінилася
+  expect(await mapOf(page)).toEqual(original);
+});
+
+test('велика карта: попередження й кнопка зображення', async ({ page, isMobile }) => {
+  await openEditor(page);
+  await page.evaluate(async () => {
+    const { makeNode } = await import('./js/model.js');
+    const words = 'сонце вода земля повітря рослина тварина клітина енергія річка гора ліс поле'.split(' ');
+    const root = makeNode('Велика карта', null, []);
+    let seed = 7;
+    const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    for (let i = 0; i < 8; i += 1) {
+      const b = makeNode(`${words[i]} ${i}`, i, []);
+      for (let j = 0; j < 40; j += 1) {
+        b.children.push(makeNode(Array.from({ length: 6 }, () => words[Math.floor(rnd() * words.length)] + Math.floor(rnd() * 1000)).join(' '), i, []));
+      }
+      root.children.push(b);
+    }
+    localStorage.setItem('mind-map:v1', JSON.stringify({ root }));
+  });
+  await openEditor(page);
+  const dialog = await openShareDialog(page, isMobile);
+  await expect(dialog.getByText(/Карта велика/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Зберегти як зображення' })).toBeVisible();
+});
+
+test('зберегти як зображення: PNG усієї карти', async ({ page, isMobile }) => {
+  await openEditor(page);
+  await buildPlants(page);
+  const downloadPromise = page.waitForEvent('download');
+  if (isMobile) {
+    await button(page, 'Ще').click();
+    await page.getByRole('dialog', { name: 'Ще' }).getByRole('button', { name: /Зберегти як зображення/ }).click();
+  } else {
+    await button(page, 'Зберегти як зображення').click();
+  }
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe('Рослини.png');
+  const path = await download.path();
+  const { readFile } = await import('node:fs/promises');
+  const bytes = await readFile(path);
+  expect(bytes.subarray(1, 4).toString()).toBe('PNG');
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  // карта ширша, ніж висока, і намальована вдвічі щільніше
+  expect(width).toBeGreaterThan(height);
+  expect(width).toBeGreaterThan(800);
+
+  // зображення справді містить кольорові вузли (не порожнє біле поле)
+  const colored = await page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + b64;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let yellow = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] === 0xfd && d[i + 1] === 0xe6 && d[i + 2] === 0x8a) yellow += 1;
+    return yellow;
+  }, bytes.toString('base64'));
+  expect(colored).toBeGreaterThan(1000);
+});
