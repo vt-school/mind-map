@@ -350,7 +350,6 @@ function render(): void {
 
   const moved = hasOffsets(state.root);
   button('auto-layout').hidden = !moved;
-  button('menu-auto').hidden = !moved;
   button('undo').disabled = !history.canUndo;
   button('redo').disabled = !history.canRedo;
   applyView();
@@ -1457,8 +1456,7 @@ for (const [id, fn] of Object.entries(actions)) button(id).addEventListener('cli
 
 const menu = $<HTMLDialogElement>('menu-dialog');
 const menuActions: Record<string, () => void> = {
-  share: actions.share, png: actions['save-png'], fit: fitView, new: doNewMap, maps: () => openMaps(), auto: doAutoLayout,
-  free: () => doAddFree(), sign: openSignature,
+  share: actions.share, png: actions['save-png'], new: doNewMap, maps: () => openMaps(),
 };
 button('more').addEventListener('click', () => { finishEdit(true); menu.showModal(); });
 menu.addEventListener('click', (e) => {
