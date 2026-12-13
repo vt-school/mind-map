@@ -4,10 +4,16 @@
   "description": "Карта знань — простий редактор карт знань українською",
   "type": "module",
   "scripts": {
-    "start": "node tests/server.mjs",
+    "dev": "vite",
+    "build": "tsc -p . && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p . && tsc -p tests",
     "test": "playwright test --trace off"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0"
+    "@playwright/test": "1.63.0",
+    "@types/node": "^22.20.8",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
   }
 }

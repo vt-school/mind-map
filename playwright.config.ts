@@ -16,9 +16,11 @@ export default defineConfig({
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1920, height: 1080 } } },
     { name: 'pixel7', use: { ...devices['Pixel 7'] } },
   ],
+  // тестуємо зібраний сайт — той самий, що піде на GitHub Pages
   webServer: {
-    command: 'node tests/server.mjs',
+    command: 'npm run build && npx vite preview',
     url: 'http://localhost:4173/',
     reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
   },
 });

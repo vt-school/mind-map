@@ -43,28 +43,29 @@
 
 ## Розробка
 
-Чистий JavaScript без збирання: `index.html`, стилі в `css/`, ES-модулі в `js/`.
+TypeScript + Vite. Сирці в `src/`, зібраний сайт — у `dist/`.
+GitHub Actions перевіряє типи, проганяє тести й публікує `dist/` на GitHub Pages.
 
 ```
 npm install
-npm start        # http://localhost:4173/
-npm test         # Playwright: desktop 1920×1080 і Pixel 7
+npx playwright install chromium   # один раз, для тестів
+npm run dev        # редактор з автооновленням: http://localhost:4173/
+npm run build      # перевірка типів і збирання в dist/
+npm test           # Playwright на зібраному сайті: desktop 1920×1080 і Pixel 7
 ```
-
-Перед першим запуском тестів може знадобитися `npx playwright install chromium`.
 
 | Файл | Що робить |
 | --- | --- |
-| `js/model.js` | дерево вузлів `{ id, text, color, children, side? }` і дії з ним |
-| `js/layout.js` | автоматична розкладка й розміри вузлів |
-| `js/share.js` | карта ↔ посилання (JSON → deflate-raw → base64url) |
-| `js/png.js` | малювання PNG на canvas з моделі |
-| `js/history.js` | скасувати / повторити |
-| `js/app.js` | інтерфейс: полотно, кнопки, жести, діалоги |
+| `src/model.ts` | дерево вузлів `{ id, text, color, children, side? }` і дії з ним |
+| `src/layout.ts` | автоматична розкладка й розміри вузлів |
+| `src/share.ts` | карта ↔ посилання (JSON → deflate-raw → base64url) |
+| `src/png.ts` | малювання PNG на canvas з моделі |
+| `src/history.ts` | скасувати / повторити |
+| `src/app.ts` | інтерфейс: полотно, кнопки, жести, діалоги |
 
 Кожна кнопка має український `aria-label`, тож нею зручно користуватися з екранним
 читачем, а тести знаходять її за роллю й назвою.
 
 ## Ліцензії
 
-Шрифт Noto Sans — SIL Open Font License 1.1 (`fonts/OFL.txt`).
+Шрифт Noto Sans — SIL Open Font License 1.1 (`public/fonts/OFL.txt`).

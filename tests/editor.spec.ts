@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
 import {
-  openEditor, node, button, typeText, addChild, addSibling, fit, selectNode,
+  openEditor, node, button, typeText, addChild, fit, selectNode,
   renameNode, mapOf, buildPlants,
-} from './helpers.js';
+} from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await openEditor(page);
@@ -44,7 +44,7 @@ test('будуємо карту кнопками: дочірні, сусідні
 test('гілки розходяться праворуч і ліворуч від центру', async ({ page }) => {
   await buildPlants(page);
   await fit(page);
-  const box = async (name) => node(page, name).boundingBox();
+  const box = async (name: string) => (await node(page, name).boundingBox())!;
   const root = await box('Рослини');
   const right = await box('Будова');
   const left = await box('Значення');
@@ -105,9 +105,9 @@ test('масштаб: «Показати всю карту» вміщує вел
     await addChild(page, `Деталь ${i}`);
   }
   await fit(page);
-  const stage = await page.locator('#stage').boundingBox();
+  const stage = (await page.locator('#stage').boundingBox())!;
   for (const name of ['Гілка 1', 'Гілка 12', 'Деталь 11', 'Деталь 12']) {
-    const b = await node(page, name).boundingBox();
+    const b = (await node(page, name).boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(stage.x);
     expect(b.y).toBeGreaterThanOrEqual(stage.y);
     expect(b.x + b.width).toBeLessThanOrEqual(stage.x + stage.width);
@@ -116,15 +116,15 @@ test('масштаб: «Показати всю карту» вміщує вел
 });
 
 test('перетягування полотна зсуває карту', async ({ page }) => {
-  const before = await node(page, 'Тема').boundingBox();
-  const stage = await page.locator('#stage').boundingBox();
+  const before = (await node(page, 'Тема').boundingBox())!;
+  const stage = (await page.locator('#stage').boundingBox())!;
   const sx = stage.x + 60;
   const sy = stage.y + 60;
   await page.mouse.move(sx, sy);
   await page.mouse.down();
   await page.mouse.move(sx + 120, sy + 80, { steps: 5 });
   await page.mouse.up();
-  const after = await node(page, 'Тема').boundingBox();
+  const after = (await node(page, 'Тема').boundingBox())!;
   expect(after.x - before.x).toBeCloseTo(120, 0);
   expect(after.y - before.y).toBeCloseTo(80, 0);
 });
@@ -155,8 +155,8 @@ test('клавіатура: Tab, Enter, F2, стрілки, Delete', async ({ pa
 test('на телефоні дії з вузлом — нижня панель з підписами', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'лише телефон');
   const tools = page.getByRole('toolbar', { name: 'Дії з вузлом' });
-  const vp = page.viewportSize();
-  const box = await tools.boundingBox();
+  const vp = page.viewportSize()!;
+  const box = (await tools.boundingBox())!;
   expect(box.y + box.height).toBeCloseTo(vp.height, 0);
   await expect(tools.getByText('Дочірній')).toBeVisible();
   await expect(button(page, 'Поділитися посиланням')).toBeHidden();

@@ -1,7 +1,11 @@
 import { test, expect } from '@playwright/test';
-import { openEditor, node, button, buildPlants, mapOf } from './helpers.js';
+import { readFile } from 'node:fs/promises';
+import type { Page } from '@playwright/test';
+import { openEditor, node, button, buildPlants, mapOf } from './helpers';
+import { encodeMap, decodeMap } from '../src/share';
+import { makeNode, type MapNode } from '../src/model';
 
-async function openShareDialog(page, isMobile) {
+async function openShareDialog(page: Page, isMobile: boolean) {
   if (isMobile) {
     await button(page, 'Ще').click();
     await page.getByRole('dialog', { name: 'Ще' }).getByRole('button', { name: /Поділитися посиланням/ }).click();
@@ -13,27 +17,22 @@ async function openShareDialog(page, isMobile) {
   return dialog;
 }
 
-test('кодування посилання: туди й назад без втрат', async ({ page }) => {
-  await openEditor(page);
-  const result = await page.evaluate(async () => {
-    const { encodeMap, decodeMap } = await import('./js/share.js');
-    const { makeNode } = await import('./js/model.js');
-    const strip = (n) => ({ text: n.text, color: n.color, side: n.side, children: n.children.map(strip) });
-    const root = makeNode('Україна — ґанок, їжак, є! 😀 "лапки" & <теги>', null, []);
-    for (let i = 0; i < 6; i += 1) {
-      const branch = makeNode(`Гілка ${i + 1}`, i, []);
-      branch.side = i < 4 ? 1 : -1;
-      for (let j = 0; j < 5; j += 1) branch.children.push(makeNode(`Підпункт ${i + 1}.${j + 1} про щось`, i, []));
-      root.children.push(branch);
-    }
-    const data = await encodeMap(root);
-    const back = await decodeMap(data);
-    return { same: JSON.stringify(strip(back)) === JSON.stringify(strip(root)), length: data.length, nodes: 37, safe: /^[\w.-]+$/.test(data) };
-  });
-  expect(result.same).toBe(true);
-  expect(result.safe).toBe(true);
+// Кодування працює й у Node (CompressionStream є і там), тож браузер не потрібен.
+test('кодування посилання: туди й назад без втрат', async () => {
+  const strip = (n: MapNode): unknown => ({ text: n.text, color: n.color, side: n.side, children: n.children.map(strip) });
+  const root = makeNode('Україна — ґанок, їжак, є! 😀 "лапки" & <теги>', null, []);
+  for (let i = 0; i < 6; i += 1) {
+    const branch = makeNode(`Гілка ${i + 1}`, i, []);
+    branch.side = i < 4 ? 1 : -1;
+    for (let j = 0; j < 5; j += 1) branch.children.push(makeNode(`Підпункт ${i + 1}.${j + 1} про щось`, i, []));
+    root.children.push(branch);
+  }
+  const data = await encodeMap(root);
+  const back = await decodeMap(data);
+  expect(strip(back)).toEqual(strip(root));
+  expect(data).toMatch(/^[\w.-]+$/);
   // 37 вузлів — у межах 1–2 тис. символів, як і планували
-  expect(result.length).toBeLessThan(2000);
+  expect(data.length).toBeLessThan(2000);
 });
 
 test('пошкоджене посилання не ламає редактор', async ({ page }) => {
@@ -75,21 +74,18 @@ test('поділитися посиланням: інший відкриває �
 
 test('велика карта: попередження й кнопка зображення', async ({ page, isMobile }) => {
   await openEditor(page);
-  await page.evaluate(async () => {
-    const { makeNode } = await import('./js/model.js');
-    const words = 'сонце вода земля повітря рослина тварина клітина енергія річка гора ліс поле'.split(' ');
-    const root = makeNode('Велика карта', null, []);
-    let seed = 7;
-    const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
-    for (let i = 0; i < 8; i += 1) {
-      const b = makeNode(`${words[i]} ${i}`, i, []);
-      for (let j = 0; j < 40; j += 1) {
-        b.children.push(makeNode(Array.from({ length: 6 }, () => words[Math.floor(rnd() * words.length)] + Math.floor(rnd() * 1000)).join(' '), i, []));
-      }
-      root.children.push(b);
+  const words = 'сонце вода земля повітря рослина тварина клітина енергія річка гора ліс поле'.split(' ');
+  const root = makeNode('Велика карта', null, []);
+  let seed = 7;
+  const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+  for (let i = 0; i < 8; i += 1) {
+    const b = makeNode(`${words[i]} ${i}`, i, []);
+    for (let j = 0; j < 40; j += 1) {
+      b.children.push(makeNode(Array.from({ length: 6 }, () => words[Math.floor(rnd() * words.length)] + Math.floor(rnd() * 1000)).join(' '), i, []));
     }
-    localStorage.setItem('mind-map:v1', JSON.stringify({ root }));
-  });
+    root.children.push(b);
+  }
+  await page.evaluate((json) => localStorage.setItem('mind-map:v1', json), JSON.stringify({ root }));
   await openEditor(page);
   const dialog = await openShareDialog(page, isMobile);
   await expect(dialog.getByText(/Карта велика/)).toBeVisible();
@@ -108,9 +104,7 @@ test('зберегти як зображення: PNG усієї карти', as
   }
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe('Рослини.png');
-  const path = await download.path();
-  const { readFile } = await import('node:fs/promises');
-  const bytes = await readFile(path);
+  const bytes = await readFile(await download.path());
   expect(bytes.subarray(1, 4).toString()).toBe('PNG');
   const width = bytes.readUInt32BE(16);
   const height = bytes.readUInt32BE(20);
@@ -125,7 +119,7 @@ test('зберегти як зображення: PNG усієї карти', as
     await img.decode();
     const c = document.createElement('canvas');
     c.width = img.width; c.height = img.height;
-    const g = c.getContext('2d');
+    const g = c.getContext('2d')!;
     g.drawImage(img, 0, 0);
     const d = g.getImageData(0, 0, c.width, c.height).data;
     let yellow = 0;
