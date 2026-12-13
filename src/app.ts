@@ -403,6 +403,8 @@ function placeSignature(): void {
   let top = lowest;
   while (top > 8 && !free(top)) top -= 8;
   if (top <= 8) top = lowest; // місця немає ніде — лишаємо в кутку
+  // на телефоні клавіатура закриває низ екрана — поле підпису піднімаємо нагору
+  if (signEdit && isNarrow()) top = 8;
   el.style.left = left + 'px';
   el.style.top = Math.round(top) + 'px';
 }

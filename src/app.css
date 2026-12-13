@@ -208,7 +208,7 @@ button:disabled { cursor: default; }
 .label-editor input { width: 220px; min-height: 36px; padding: 4px 10px; border: 3px solid var(--accent); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; text-align: center; box-shadow: 0 0 0 4px rgba(37, 99, 235, .18); outline: none; }
 .link.selected { stroke: var(--accent); stroke-width: 3; }
 .link-label.selected rect { stroke: var(--accent); stroke-width: 2; }
-.frame.selected { stroke-width: 3.5; stroke-dasharray: none; }
+.frame.selected { stroke-width: 4; stroke-dasharray: 12 6; }
 .signature { position: absolute; z-index: 2; min-height: 36px; max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis; padding: 4px 12px; border: 1px dashed transparent; border-radius: 8px; background: color-mix(in srgb, var(--paper) 80%, transparent); color: var(--ink); font-size: 16px; white-space: nowrap; }
 .signature-input { position: absolute; z-index: 4; width: min(340px, calc(100% - 32px)); min-height: 40px; padding: 4px 12px; border: 3px solid var(--accent); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; box-shadow: 0 0 0 4px rgba(37, 99, 235, .18); outline: none; }
 .signature:hover { border-color: var(--line); background: var(--paper); }

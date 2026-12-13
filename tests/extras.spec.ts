@@ -42,6 +42,9 @@ test('підпис роботи: під картою, на зображенні,
   await expect(input).toBeFocused();
   const field = await input.boundingBox();
   expect(Math.abs((field?.x ?? 0) - (at?.x ?? 0))).toBeLessThan(2);
+  // на телефоні — нагорі, щоб клавіатура не закрила
+  const stage = await page.locator('#stage').boundingBox();
+  if (isMobile) expect((field?.y ?? 0) - (stage?.y ?? 0)).toBeLessThan(20);
   await input.fill('Олена Коваль, 7-Б');
   await input.press('Enter');
   await expect(input).toBeHidden();
@@ -118,6 +121,8 @@ test('рамка навколо гілки: охоплює гілку, не на
   await button(page, 'Обвести рамкою').click();
   await page.getByLabel('Підпис рамки').press('Enter');
   await expect(page.locator('rect.frame.selected')).toHaveCount(1);
+  // рамка пунктирна — і вибрана теж
+  expect(await page.locator('rect.frame').evaluate((el) => getComputedStyle(el).strokeDasharray)).not.toBe('none');
   await selectNode(page, 'Будова');
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await fit(page);
