@@ -75,6 +75,7 @@ test('рамка навколо гілки: охоплює гілку, не на
   await selectNode(page, 'Будова');
   const toggle = button(page, 'Рамка навколо гілки');
   await toggle.click();
+  await page.getByRole('dialog', { name: 'Рамка' }).getByRole('button', { name: 'Готово' }).click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await fit(page);
   const frame = await page.locator('rect.frame').boundingBox();
@@ -94,6 +95,53 @@ test('рамка навколо гілки: охоплює гілку, не на
   expect(byText(await sharedMap(page, isMobile), 'Будова')?.boxed).toBe(true);
   await button(page, 'Скасувати').click();
   await expect(page.locator('rect.frame')).toHaveCount(0);
+});
+
+test('підпис рамки: над гілкою, змінюється дотиком, іде в посилання; «Прибрати рамку»', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await selectNode(page, 'Будова');
+  await button(page, 'Рамка навколо гілки').click();
+  const dialog = page.getByRole('dialog', { name: 'Рамка' });
+  await dialog.getByLabel('Підпис рамки').fill('Частини рослини');
+  await dialog.getByLabel('Підпис рамки').press('Enter');
+  await expect(dialog).toBeHidden();
+  const label = page.locator('.frame-label');
+  await expect(label).toHaveText('Частини рослини');
+  expect(byText(await root(page), 'Будова')?.boxLabel).toBe('Частини рослини');
+  expect(byText(await sharedMap(page, isMobile), 'Будова')?.boxLabel).toBe('Частини рослини');
+
+  // підпис не налазить на вузли гілки
+  await fit(page);
+  const lb = await label.boundingBox();
+  for (const name of ['Будова', 'корінь', 'листок']) {
+    const b = await boxOf(page, name);
+    const overlap = (lb?.x ?? 0) < b.x + b.width && (lb?.x ?? 0) + (lb?.width ?? 0) > b.x
+      && (lb?.y ?? 0) < b.y + b.height && (lb?.y ?? 0) + (lb?.height ?? 0) > b.y;
+    expect(overlap, name).toBe(false);
+  }
+
+  await page.mouse.click(5, 300); // зняти виділення, щоб панель не заважала
+  await label.click();
+  await expect(dialog.getByLabel('Підпис рамки')).toHaveValue('Частини рослини');
+  await dialog.getByRole('button', { name: 'Прибрати рамку' }).click();
+  await expect(page.locator('rect.frame')).toHaveCount(0);
+  expect(byText(await root(page), 'Будова')?.boxLabel).toBeUndefined();
+  await button(page, 'Скасувати').click();
+  await expect(label).toHaveText('Частини рослини');
+});
+
+test('білий колір: гілка без кольору, лінія сіра', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'Будова');
+  const white = button(page, 'Білий');
+  await expect(white).toHaveAttribute('aria-pressed', 'false');
+  await white.click();
+  await expect(white).toHaveAttribute('aria-pressed', 'true');
+  const map = await root(page);
+  expect(byText(map, 'Будова')?.color).toBeNull();
+  expect(byText(map, 'корінь')?.color).toBeNull();
+  const id = byText(map, 'Будова')?.id;
+  await expect(page.locator(`.edge[data-to="${id}"]`)).toHaveAttribute('stroke', '#9ca3af');
 });
 
 test('у центрального вузла рамки немає', async ({ page }) => {
@@ -248,6 +296,9 @@ test('PNG із рамкою, стрілкою й підписом малюєть
   await buildPlants(page);
   await selectNode(page, 'Будова');
   await button(page, 'Рамка навколо гілки').click();
+  const frame = page.getByRole('dialog', { name: 'Рамка' });
+  await frame.getByLabel('Підпис рамки').fill('Частини');
+  await frame.getByRole('button', { name: 'Готово' }).click();
   await button(page, 'Стрілка до іншого вузла').click();
   await node(page, 'Значення').click();
   await page.getByRole('dialog', { name: 'Стрілка' }).getByRole('button', { name: 'Готово' }).click();

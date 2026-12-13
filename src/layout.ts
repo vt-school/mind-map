@@ -44,6 +44,7 @@ export interface LayoutItem {
 export interface LayoutBox extends Bounds {
   id: string;
   color: string;
+  label: string;
 }
 
 /** Стрілка між вузлами; кінці — видимі вузли (схована ціль — її згорнута гілка). */
@@ -219,7 +220,8 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
     const kids = folded ? [] : children.map((c) => build(c, depth + 1));
     const kidsHeight = stackHeight(kids);
     // рамка забирає трохи місця згори й знизу, щоб не налазити на сусідні гілки
-    const pad = node.boxed && depth > 0 ? BOX_PAD * 2 : 0;
+    // з підписом — більше, бо підпис сидить на верхній лінії рамки
+    const pad = node.boxed && depth > 0 ? BOX_PAD * 2 + (node.boxLabel ? 16 : 0) : 0;
     return { node, depth, box, kids, kidsHeight, total: Math.max(box.h, kidsHeight) + pad };
   }
 
@@ -305,9 +307,10 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
       const f = foldCenter(it);
       minX = Math.min(minX, f.x - FOLD_R); maxX = Math.max(maxX, f.x + FOLD_R);
     }
+    const lift = it.node.boxLabel ? 8 : 0;
     boxes.push({
-      id: it.node.id, color: lineColor(it.node),
-      x: minX - BOX_PAD, y: minY - BOX_PAD, w: maxX - minX + BOX_PAD * 2, h: maxY - minY + BOX_PAD * 2,
+      id: it.node.id, color: lineColor(it.node), label: it.node.boxLabel ?? '',
+      x: minX - BOX_PAD, y: minY - BOX_PAD - lift, w: maxX - minX + BOX_PAD * 2, h: maxY - minY + BOX_PAD * 2 + lift,
     });
   }
 
@@ -335,7 +338,7 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
       grow(f.x - FOLD_R - 3, f.y - FOLD_R - 3, f.x + FOLD_R + 3, f.y + FOLD_R + 3);
     }
   }
-  for (const b of boxes) grow(b.x, b.y, b.x + b.w, b.y + b.h);
+  for (const b of boxes) grow(b.x, b.y - (b.label ? 11 : 0), b.x + Math.max(b.w, b.label.length * 8 + 40), b.y + b.h);
   for (const l of links) {
     const g = linkPath(l.from, l.to);
     grow(g.lx - 40, g.ly - 14, g.lx + 40, g.ly + 14);

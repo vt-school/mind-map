@@ -31,6 +31,8 @@ export interface MapNode {
   offset?: { x: number; y: number };
   /** Рамка навколо вузла з усією його гілкою. */
   boxed?: boolean;
+  /** Підпис рамки (назва групи). */
+  boxLabel?: string;
   /** Окремий вузол: дитина кореня без лінії до нього, стоїть у точці pos (центр вузла). */
   free?: boolean;
   pos?: { x: number; y: number };
@@ -46,6 +48,7 @@ export interface MapLink {
 }
 
 export const MAX_LABEL = 60;
+export const MAX_BOX_LABEL = 40;
 export const MAX_SIGNATURE = 80;
 
 export interface PaletteColor {
@@ -202,8 +205,15 @@ export function addFree(root: MapNode, pos: { x: number; y: number }): MapNode {
 export function toggleBoxed(root: MapNode, id: string): void {
   const node = findNode(root, id);
   if (!node || node === root) return;
-  if (node.boxed) delete node.boxed;
-  else node.boxed = true;
+  if (node.boxed) { delete node.boxed; delete node.boxLabel; } else node.boxed = true;
+}
+
+export function setBoxLabel(root: MapNode, id: string, label: string): void {
+  const node = findNode(root, id);
+  if (!node?.boxed) return;
+  const s = label.replace(/\s+/g, ' ').trim().slice(0, MAX_BOX_LABEL);
+  if (s) node.boxLabel = s;
+  else delete node.boxLabel;
 }
 
 export function setSignature(root: MapNode, text: string): void {
@@ -414,7 +424,10 @@ export function sanitize(raw: unknown, depth = 0): MapNode {
   if (depth > 0 && o && Number.isFinite(o.x) && Number.isFinite(o.y) && (o.x || o.y)) {
     node.offset = { x: Math.round(o.x as number), y: Math.round(o.y as number) };
   }
-  if (depth > 0 && r.boxed === true) node.boxed = true;
+  if (depth > 0 && r.boxed === true) {
+    node.boxed = true;
+    if (typeof r.boxLabel === 'string' && r.boxLabel.trim()) node.boxLabel = r.boxLabel.trim().slice(0, MAX_BOX_LABEL);
+  }
   const p = r.pos as Record<string, unknown> | undefined;
   if (depth === 1 && r.free === true) {
     node.free = true;

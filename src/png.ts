@@ -100,6 +100,24 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
     });
   }
 
+  // підписи рамок — на верхній лінії рамки, зліва
+  g.textBaseline = 'middle';
+  g.textAlign = 'left';
+  g.font = `700 13px ${FONT_FAMILY}`;
+  for (const b of boxes) {
+    if (!b.label) continue;
+    const tw = g.measureText(b.label).width;
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.roundRect(b.x + 14, b.y - 10, tw + 16, 20, 6);
+    g.fill();
+    g.strokeStyle = b.color;
+    g.lineWidth = 1.5;
+    g.stroke();
+    g.fillStyle = b.color;
+    g.fillText(b.label, b.x + 22, b.y);
+  }
+
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.font = `400 14px ${FONT_FAMILY}`;

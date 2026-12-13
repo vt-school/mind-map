@@ -159,6 +159,21 @@
   </form>
 </dialog>
 
+<dialog id="frame-dialog" class="dialog" aria-labelledby="frame-title">
+  <div class="dialog-head">
+    <h2 id="frame-title">Рамка</h2>
+    <button type="button" class="icon-btn plain" data-close aria-label="Закрити"><svg class="i"><use href="#i-close"/></svg></button>
+  </div>
+  <form method="dialog" id="frame-form">
+    <label for="frame-label">Підпис рамки</label>
+    <input id="frame-label" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="Напр., Частини рослини">
+    <div class="row">
+      <button type="submit" class="btn primary">Готово</button>
+      <button type="button" class="btn danger" id="frame-remove"><svg class="i"><use href="#i-trash"/></svg>Прибрати рамку</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="link-dialog" class="dialog" aria-labelledby="link-title">
   <div class="dialog-head">
     <h2 id="link-title">Стрілка</h2>

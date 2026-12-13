@@ -3,7 +3,7 @@ import {
   PALETTE, createMap, findNode, addChild, addSibling, removeNode,
   setText, setColor, setFormat, sanitize, countNodes, defaultBold, walk,
   toggleCollapsed, isInside, visibleAncestor, moveNode, shiftNode, offsetNode, hasOffsets, clearOffsets,
-  addFree, toggleBoxed, setSignature, addLink, setLinkLabel, removeLink, canCollapse,
+  addFree, toggleBoxed, setBoxLabel, setSignature, addLink, setLinkLabel, removeLink, canCollapse,
   type MapNode, type DropPosition, type Side,
 } from './model';
 import {
@@ -209,6 +209,35 @@ function linkName(fromId: string, toId: string): string {
   return `Стрілка «${a ? nodeName(a) : ''}» → «${b ? nodeName(b) : ''}»`;
 }
 
+function frameName(id: string): string {
+  const n = findNode(state.root, id);
+  return `Рамка гілки «${n ? nodeName(n) : ''}»` + (n?.boxLabel ? ` (${n.boxLabel})` : '');
+}
+
+// Рамки — під лініями; їхні підписи — у верхньому шарі разом з підписами стрілок.
+const frameLabels: SVGGElement[] = [];
+function renderFrames(): void {
+  const shapes: SVGElement[] = [];
+  frameLabels.length = 0;
+  for (const b of state.layout.boxes) {
+    shapes.push(svgEl('rect', { class: 'frame', 'data-frame': b.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 18, stroke: b.color }));
+    // лінію рамки можна торкнути — відкриється підпис рамки
+    shapes.push(svgEl('rect', {
+      class: 'frame-hit', 'data-frame-hit': b.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 18,
+      role: 'button', 'aria-label': frameName(b.id),
+    }));
+    if (b.label) {
+      const g = svgEl('g', { class: 'frame-label', 'data-frame-hit': b.id });
+      g.append(svgEl('rect', { x: b.x + 14, y: b.y - 10, width: 20, height: 20, rx: 6, stroke: b.color }));
+      const t = svgEl('text', { x: b.x + 22, y: b.y, 'dominant-baseline': 'central', fill: b.color });
+      t.textContent = b.label;
+      g.append(t);
+      frameLabels.push(g);
+    }
+  }
+  boxesG.replaceChildren(...shapes);
+}
+
 function renderLinks(): void {
   const lines: SVGElement[] = [];
   const labels: SVGElement[] = [];
@@ -231,7 +260,12 @@ function renderLinks(): void {
     }
   }
   linksG.replaceChildren(...lines);
-  linkLabelsG.replaceChildren(...labels);
+  linkLabelsG.replaceChildren(...frameLabels, ...labels);
+  for (const g of frameLabels) {
+    const t = g.querySelector('text');
+    const r = g.querySelector('rect');
+    if (t && r) r.setAttribute('width', String(t.getComputedTextLength() + 16));
+  }
   // підпис стрілки міряємо після появи: ширина тексту відома лише браузеру
   for (const g of labels) {
     const t = g.querySelector('text');
@@ -264,9 +298,7 @@ function render(): void {
   }));
   nodesG.replaceChildren(...items.map(renderNode), ...items.map(renderFold).filter((g) => g !== null));
   dropHintG.replaceChildren();
-  boxesG.replaceChildren(...state.layout.boxes.map((b) => svgEl('rect', {
-    class: 'frame', 'data-frame': b.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 18, stroke: b.color,
-  })));
+  renderFrames();
   renderLinks();
   svg.classList.toggle('linking', state.linking !== null);
   $('link-hint').hidden = state.linking === null;
@@ -323,7 +355,7 @@ function placeTools(): void {
   button('toggle-box').disabled = isRoot;
   button('toggle-box').setAttribute('aria-pressed', String(Boolean(node.boxed)));
   for (const sw of swatches.querySelectorAll<HTMLButtonElement>('.swatch')) {
-    sw.setAttribute('aria-pressed', String(Number(sw.dataset.color) === node.color));
+    sw.setAttribute('aria-pressed', String(sw.dataset.color === 'white' ? node.color == null : Number(sw.dataset.color) === node.color));
   }
   const it = itemOf(node.id);
   const f = node.format ?? {};
@@ -488,7 +520,7 @@ function doDelete(): void {
   toast('Вузол видалено. Повернути — «Скасувати».');
 }
 
-function doColor(color: number): void {
+function doColor(color: number | null): void {
   const id = state.selected;
   const node = id ? findNode(state.root, id) : null;
   if (!id || !node || node.color === color) return;
@@ -540,12 +572,43 @@ function doToggleFold(id: string): void {
   render();
 }
 
+// Кнопка «Рамка»: немає рамки — додає й одразу пропонує підписати; є — відкриває підпис і «Прибрати».
 function doToggleBox(): void {
   const id = state.selected;
   if (!id || id === state.root.id) return;
   finishEdit(true);
-  change(() => toggleBoxed(state.root, id));
+  if (!findNode(state.root, id)?.boxed) change(() => toggleBoxed(state.root, id));
+  openFrameDialog(id);
 }
+
+const frameDialog = $<HTMLDialogElement>('frame-dialog');
+const frameLabel = $<HTMLInputElement>('frame-label');
+let frameEdit: string | null = null;
+
+function openFrameDialog(id: string): void {
+  const node = findNode(state.root, id);
+  if (!node?.boxed) return;
+  finishEdit(true);
+  frameEdit = id;
+  frameLabel.value = node.boxLabel ?? '';
+  frameDialog.showModal();
+  frameLabel.focus();
+}
+
+$('frame-form').addEventListener('submit', () => {
+  const id = frameEdit;
+  const node = id ? findNode(state.root, id) : null;
+  if (!id || !node) return;
+  if (frameLabel.value.replace(/\s+/g, ' ').trim() !== (node.boxLabel ?? '')) change(() => setBoxLabel(state.root, id, frameLabel.value));
+});
+
+button('frame-remove').addEventListener('click', () => {
+  const id = frameEdit;
+  frameDialog.close();
+  if (!id || !findNode(state.root, id)?.boxed) return;
+  change(() => toggleBoxed(state.root, id));
+  toast('Рамку прибрано. Повернути — «Скасувати».');
+});
 
 // ---------- окремі вузли ----------
 
@@ -709,7 +772,10 @@ function fitView(): void {
 interface Point { x: number; y: number }
 interface DropTarget { id: string; position: DropPosition; side?: Side }
 type Gesture =
-  | { type: 'tap' | 'pan'; start: Point; last: Point; nodeId: string | null; foldId: string | null; linkKey: string | null; touch: boolean }
+  | {
+    type: 'tap' | 'pan'; start: Point; last: Point; nodeId: string | null; foldId: string | null;
+    linkKey: string | null; frameId: string | null; touch: boolean;
+  }
   | { type: 'drag'; start: Point; last: Point; nodeId: string; target: DropTarget | null }
   | { type: 'pinch'; dist: number }
   | { type: 'pan-after-pinch' };
@@ -734,9 +800,10 @@ svg.addEventListener('pointerdown', (e) => {
     const target = e.target as Element;
     const foldId = target.closest<SVGGElement>('[data-fold]')?.dataset.fold ?? null;
     const linkKey = foldId ? null : target.closest<SVGElement>('[data-link]')?.dataset.link ?? null;
-    const nodeId = foldId || linkKey ? null : target.closest<SVGGElement>('[data-id]')?.dataset.id ?? null;
+    const frameId = foldId || linkKey ? null : target.closest<SVGElement>('[data-frame-hit]')?.dataset.frameHit ?? null;
+    const nodeId = foldId || linkKey || frameId ? null : target.closest<SVGGElement>('[data-id]')?.dataset.id ?? null;
     const touch = e.pointerType !== 'mouse';
-    gesture = { type: 'tap', start: p, last: p, nodeId, foldId, linkKey, touch };
+    gesture = { type: 'tap', start: p, last: p, nodeId, foldId, linkKey, frameId, touch };
     // на сенсорному екрані вузол перетягують, притримавши палець: звичайний рух — це прокрутка полотна
     if (touch && nodeId && nodeId !== state.root.id && !state.editing && !state.linking) {
       holdTimer = window.setTimeout(() => {
@@ -799,7 +866,8 @@ function endPointer(e: PointerEvent): void {
     else if (gesture.linkKey && !state.linking) {
       const [from, to] = gesture.linkKey.split('|');
       openLinkDialog(from, to);
-    } else onTap(gesture.nodeId, gesture.start);
+    } else if (gesture.frameId && !state.linking) openFrameDialog(gesture.frameId);
+    else onTap(gesture.nodeId, gesture.start);
   }
   if (pointers.size === 0) gesture = null;
   else if (gesture?.type === 'pinch') gesture = { type: 'pan-after-pinch' };
@@ -869,7 +937,7 @@ function moveDrag(p: Point): void {
     if (!inside(it.node.id)) continue;
     nodeG(it.node.id)?.setAttribute('transform', shift);
     nodesG.querySelector(`[data-fold="${it.node.id}"]`)?.setAttribute('transform', shift);
-    boxesG.querySelector(`[data-frame="${it.node.id}"]`)?.setAttribute('transform', shift);
+    for (const el of svg.querySelectorAll(`[data-frame="${it.node.id}"], [data-frame-hit="${it.node.id}"]`)) el.setAttribute('transform', shift);
     if (it.node.id !== gesture.nodeId) edgesG.querySelector(`[data-to="${it.node.id}"]`)?.setAttribute('transform', shift);
   }
   const target = dropTargetAt(p, gesture.nodeId);
@@ -1055,6 +1123,18 @@ button('editor-done').addEventListener('pointerdown', (e) => e.preventDefault())
 button('editor-done').addEventListener('click', () => finishEdit(true));
 
 // ---------- кнопки ----------
+
+// Білий — без кольору (лінія гілки сіра).
+{
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'swatch white';
+  b.dataset.color = 'white';
+  b.setAttribute('aria-label', 'Білий');
+  b.title = 'Білий';
+  b.addEventListener('click', () => doColor(null));
+  swatches.append(b);
+}
 
 PALETTE.forEach((c, i) => {
   const b = document.createElement('button');

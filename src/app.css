@@ -145,6 +145,11 @@ button:disabled { cursor: default; }
 
 /* рамки, стрілки, підпис */
 .frame { fill: rgba(255, 255, 255, .55); stroke-width: 2; stroke-dasharray: 8 6; pointer-events: none; }
+.frame-hit { fill: none; stroke: transparent; stroke-width: 16; cursor: pointer; }
+.frame-label { cursor: pointer; }
+.frame-label rect { fill: #fff; stroke-width: 1.5; }
+.frame-label text { font: 700 13px 'Noto Sans', sans-serif; }
+.swatch.white { background: #fff; border-color: #9ca3af; }
 .link { fill: none; stroke: #475569; stroke-width: 2; stroke-dasharray: 7 5; pointer-events: none; }
 .link-hit { fill: none; stroke: transparent; stroke-width: 18; cursor: pointer; }
 .link-label rect { fill: rgba(255, 255, 255, .92); }
