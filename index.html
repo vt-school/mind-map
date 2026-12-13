@@ -85,10 +85,16 @@
       <button type="button" class="tool fmt-btn" id="fmt-underline" aria-label="Підкреслений" title="Підкреслений (Ctrl+U)" aria-pressed="false"><u aria-hidden="true">Ч</u></button>
       <button type="button" class="tool fmt-btn" id="fmt-smaller" aria-label="Менший текст" title="Менший текст"><span aria-hidden="true" class="a-small">A−</span></button>
       <button type="button" class="tool fmt-btn" id="fmt-bigger" aria-label="Більший текст" title="Більший текст"><span aria-hidden="true" class="a-big">A+</span></button>
-      <button type="button" class="tool fmt-btn" id="toggle-box" aria-label="Рамка навколо гілки" title="Рамка навколо гілки" aria-pressed="false"><svg class="i"><use href="#i-frame"/></svg></button>
+      <button type="button" class="tool fmt-btn" id="toggle-box" aria-label="Рамка навколо гілки" title="Рамка: обвести вузол або кілька сусідніх (Ctrl + клік)" aria-pressed="false"><svg class="i"><use href="#i-frame"/></svg></button>
     </div>
     <div class="sep" aria-hidden="true"></div>
     <div class="swatches" id="swatches" role="group" aria-label="Колір вузла"></div>
+  </div>
+
+  <div class="link-hint group-bar" id="group-bar" hidden>
+    <span id="group-count" role="status"></span>
+    <button type="button" class="btn primary" id="group-frame"><svg class="i"><use href="#i-frame"/></svg>Обвести рамкою</button>
+    <button type="button" class="btn" id="group-cancel" aria-label="Скасувати вибір">Скасувати</button>
   </div>
 
   <div class="link-hint" id="link-hint" role="status" hidden>

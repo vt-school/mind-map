@@ -130,6 +130,8 @@ button:disabled { cursor: default; }
 .node .halo { fill: none; stroke: rgba(37, 99, 235, .18); stroke-width: 10; display: none; }
 .node.selected rect.box { stroke: var(--accent); stroke-width: 3; }
 .node.selected .halo { display: block; }
+.node.picked rect.box { stroke: var(--accent); stroke-width: 3; stroke-dasharray: 6 4; }
+.node.picked .halo { display: block; }
 
 /* Поле редагування поверх вузла */
 .editor { position: absolute; z-index: 4; display: flex; gap: 8px; align-items: flex-start; }
@@ -201,6 +203,7 @@ button:disabled { cursor: default; }
 .link-label { cursor: pointer; }
 .canvas.linking .node { cursor: crosshair; }
 .link-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 16px; background: var(--paper); border: 2px solid var(--accent); border-radius: 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); font-size: 15px; white-space: nowrap; }
+.group-bar { white-space: normal; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 16px); }
 .signature { position: absolute; z-index: 2; min-height: 36px; max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis; padding: 4px 12px; border: 1px dashed transparent; border-radius: 8px; background: color-mix(in srgb, var(--paper) 80%, transparent); color: var(--ink); font-size: 16px; white-space: nowrap; }
 .signature:hover { border-color: var(--line); background: var(--paper); }
 .signature.empty { color: var(--muted); border-color: var(--line); font-size: 14px; }
@@ -250,4 +253,6 @@ button:disabled { cursor: default; }
   .dialog:not(.sheet) { padding: 20px; }
   .dialog .row { flex-direction: column; }
   .link-hint { top: 8px; font-size: 14px; }
+  .group-bar { flex-wrap: nowrap; gap: 6px; padding-left: 12px; }
+  .group-bar .btn { padding: 0 10px; }
 }

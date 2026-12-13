@@ -102,6 +102,7 @@ test('рамка навколо гілки: охоплює гілку, не на
   await selectNode(page, 'Будова');
   const toggle = button(page, 'Рамка навколо гілки');
   await toggle.click();
+  await button(page, 'Обвести рамкою').click();
   await page.getByRole('dialog', { name: 'Рамка' }).getByRole('button', { name: 'Готово' }).click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await fit(page);
@@ -128,6 +129,7 @@ test('підпис рамки: над гілкою, змінюється дот�
   await buildPlants(page);
   await selectNode(page, 'Будова');
   await button(page, 'Рамка навколо гілки').click();
+  await button(page, 'Обвести рамкою').click();
   const dialog = page.getByRole('dialog', { name: 'Рамка' });
   await dialog.getByLabel('Підпис рамки').fill('Частини рослини');
   await dialog.getByLabel('Підпис рамки').press('Enter');
@@ -317,12 +319,96 @@ test('на iPad усі кнопки шапки вміщуються', async ({ p
   }
 });
 
+// ---------- рамка на кілька вузлів ----------
+
+test('рамка на кілька сусідніх вузлів: вибір дотиками, підсвітка з дочірніми, посилання', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  await button(page, 'Рамка навколо гілки').click();
+  await expect(page.locator('#group-bar')).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Дії з вузлом' })).toBeHidden();
+  await node(page, 'листок').click();
+  await expect(page.locator('#group-count')).toContainText('Вибрано 2 вузли');
+  // повторний дотик знімає вибір, ще один — повертає
+  await node(page, 'листок').click();
+  await expect(page.locator('#group-count')).toContainText('Вибрано 1 вузол');
+  await node(page, 'листок').click();
+  await button(page, 'Обвести рамкою').click();
+  const dialog = page.getByRole('dialog', { name: 'Рамка' });
+  await dialog.getByLabel('Підпис рамки').fill('Органи');
+  await dialog.getByRole('button', { name: 'Готово' }).click();
+  await expect(page.getByRole('button', { name: 'Рамка навколо «корінь», «листок» (Органи)' })).toHaveCount(1);
+  await fit(page);
+  const frame = await page.locator('rect.frame').boundingBox();
+  if (!frame) throw new Error('Немає рамки');
+  for (const name of ['корінь', 'листок']) {
+    const b = await boxOf(page, name);
+    expect(b.y).toBeGreaterThan(frame.y);
+    expect(b.y + b.height).toBeLessThan(frame.y + frame.height);
+  }
+  for (const name of ['Будова', 'Рослини']) {
+    const b = await boxOf(page, name);
+    const inside = b.x < frame.x + frame.width && b.x + b.width > frame.x && b.y < frame.y + frame.height && b.y + b.height > frame.y;
+    expect(inside, name).toBe(false);
+  }
+  const shared = byText(await sharedMap(page, isMobile), 'корінь');
+  expect(shared?.boxed).toBe(true);
+  expect(shared?.boxSpan).toBe(2);
+});
+
+test('вибраний вузол підсвічує й свої дочірні; рамка обводить усю гілку', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'Будова');
+  await button(page, 'Рамка навколо гілки').click();
+  for (const name of ['Будова', 'корінь', 'листок']) await expect(node(page, name)).toHaveClass(/picked/);
+  await expect(node(page, 'Значення')).not.toHaveClass(/picked/);
+  await button(page, 'Скасувати вибір').click();
+  await expect(page.locator('#group-bar')).toBeHidden();
+  await expect(node(page, 'корінь')).not.toHaveClass(/picked/);
+});
+
+test('вузли з різних гілок однією рамкою не обвести', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  await button(page, 'Рамка навколо гілки').click();
+  await node(page, 'кисень').click();
+  await button(page, 'Обвести рамкою').click();
+  await expect(page.getByText('Однією рамкою можна обвести лише сусідні вузли')).toBeVisible();
+  await expect(page.locator('rect.frame')).toHaveCount(0);
+  await expect(page.locator('#group-bar')).toBeVisible();
+});
+
+test('Ctrl + клік вибирає кілька вузлів', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'на телефоні немає клавіатури');
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  await node(page, 'листок').click({ modifiers: ['Control'] });
+  await expect(page.locator('#group-count')).toContainText('Вибрано 2 вузли');
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog', { name: 'Рамка' }).getByRole('button', { name: 'Готово' }).click();
+  expect(byText(await root(page), 'корінь')?.boxSpan).toBe(2);
+});
+
+test('видалили перший вузол рамки — рамка лишається на решті', async ({ page }) => {
+  await buildPlants(page);
+  await selectNode(page, 'корінь');
+  await button(page, 'Рамка навколо гілки').click();
+  await node(page, 'листок').click();
+  await button(page, 'Обвести рамкою').click();
+  await page.getByRole('dialog', { name: 'Рамка' }).getByRole('button', { name: 'Готово' }).click();
+  await selectNode(page, 'корінь');
+  await button(page, 'Видалити вузол').click();
+  await expect(page.locator('rect.frame')).toHaveCount(1);
+  expect(byText(await root(page), 'листок')?.boxed).toBe(true);
+});
+
 // ---------- старі дані ----------
 
 test('PNG із рамкою, стрілкою й підписом малюється', async ({ page, isMobile }) => {
   await buildPlants(page);
   await selectNode(page, 'Будова');
   await button(page, 'Рамка навколо гілки').click();
+  await button(page, 'Обвести рамкою').click();
   const frame = page.getByRole('dialog', { name: 'Рамка' });
   await frame.getByLabel('Підпис рамки').fill('Частини');
   await frame.getByRole('button', { name: 'Готово' }).click();

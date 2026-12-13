@@ -33,6 +33,8 @@ export interface MapNode {
   boxed?: boolean;
   /** Підпис рамки (назва групи). */
   boxLabel?: string;
+  /** Рамка охоплює цей вузол і ще boxSpan − 1 сусідніх нижче (≥ 2; немає — лише цей). */
+  boxSpan?: number;
   /** Окремий вузол: дитина кореня без лінії до нього, стоїть у точці pos (центр вузла). */
   free?: boolean;
   pos?: { x: number; y: number };
@@ -185,8 +187,18 @@ export function removeNode(root: MapNode, id: string): string | null {
   const parent = findParent(root, id);
   if (!parent) return null; // корінь не видаляємо
   const index = parent.children.findIndex((c) => c.id === id);
+  const row = [...frameRow(root, id)];
   const [gone] = parent.children.splice(index, 1);
   pruneLinks(root);
+  // рамка на кілька вузлів переходить на наступний у ряду
+  if (gone.boxed && (gone.boxSpan ?? 1) > 1) {
+    const heir = row[row.indexOf(gone) + 1];
+    if (heir && !heir.boxed) {
+      heir.boxed = true;
+      if (gone.boxLabel) heir.boxLabel = gone.boxLabel;
+      if (gone.boxSpan! > 2) heir.boxSpan = gone.boxSpan! - 1;
+    }
+  }
   // наступний виділений — сусід того самого роду (не стрибаємо з гілки на окремий вузол)
   const same = (n?: MapNode) => n && Boolean(n.free) === Boolean(gone.free);
   const next = [parent.children[index], parent.children[index - 1]].find(same) ?? parent;
@@ -205,7 +217,57 @@ export function addFree(root: MapNode, pos: { x: number; y: number }): MapNode {
 export function toggleBoxed(root: MapNode, id: string): void {
   const node = findNode(root, id);
   if (!node || node === root) return;
-  if (node.boxed) { delete node.boxed; delete node.boxLabel; } else node.boxed = true;
+  if (node.boxed) { delete node.boxed; delete node.boxLabel; delete node.boxSpan; } else node.boxed = true;
+}
+
+/**
+ * Ряд, у якому вузли стоять один під одним: сусіди зі спільним батьком;
+ * біля центру — гілки того самого боку; окремий вузол стоїть сам.
+ */
+export function frameRow(root: MapNode, id: string): MapNode[] {
+  const parent = findParent(root, id);
+  const node = findNode(root, id);
+  if (!parent || !node) return [];
+  if (node.free) return [node];
+  if (parent !== root) return parent.children;
+  const side = sideOf(root, root.children.indexOf(node));
+  return root.children.filter((c, i) => !c.free && sideOf(root, i) === side);
+}
+
+export const MAX_SPAN = 100;
+
+/** Вузли, які обводить рамка, що починається на id (без рамки — порожньо). */
+export function frameMembers(root: MapNode, id: string): MapNode[] {
+  const node = findNode(root, id);
+  if (!node?.boxed || node === root) return [];
+  const row = frameRow(root, id);
+  const i = row.indexOf(node);
+  return row.slice(i, i + Math.max(1, node.boxSpan ?? 1));
+}
+
+/**
+ * Рамка для вибраних вузлів: вони мають стояти в одному ряду.
+ * Вузол, вибраний разом із предком, уже всередині — його не рахуємо.
+ * Обводимо від верхнього до нижнього, разом із тими, що між ними.
+ */
+export function frameForSelection(root: MapNode, ids: string[]): { first: string; span: number } | null {
+  const tops = ids.filter((id) => id !== root.id && findNode(root, id)
+    && !ids.some((other) => other !== id && other !== root.id && isInside(root, id, other)));
+  if (!tops.length || tops.length !== new Set(tops).size) return null;
+  const row = frameRow(root, tops[0]);
+  const at = tops.map((id) => row.findIndex((n) => n.id === id));
+  if (at.some((i) => i < 0)) return null;
+  const first = Math.min(...at);
+  return { first: row[first].id, span: Math.max(...at) - first + 1 };
+}
+
+/** Обвести рамкою span вузлів ряду, починаючи з first. Підпис лишається. */
+export function setFrame(root: MapNode, first: string, span: number): void {
+  const node = findNode(root, first);
+  if (!node || node === root) return;
+  node.boxed = true;
+  if (span > 1) node.boxSpan = Math.min(span, MAX_SPAN);
+  else delete node.boxSpan;
 }
 
 export function setBoxLabel(root: MapNode, id: string, label: string): void {
@@ -363,6 +425,7 @@ export function moveNode(root: MapNode, id: string, targetId: string, position: 
 
   const node = oldParent.children.splice(oldParent.children.findIndex((c) => c.id === id), 1)[0];
   delete node.offset; // на новому місці — автоматично
+  delete node.boxSpan; // на новому місці рамка обводить лише цей вузол
   delete node.free; // окремий вузол, прикріплений до гілки, стає звичайним
   delete node.pos;
   if (position === 'child') {
@@ -427,6 +490,7 @@ export function sanitize(raw: unknown, depth = 0): MapNode {
   if (depth > 0 && r.boxed === true) {
     node.boxed = true;
     if (typeof r.boxLabel === 'string' && r.boxLabel.trim()) node.boxLabel = r.boxLabel.trim().slice(0, MAX_BOX_LABEL);
+    if (Number.isInteger(r.boxSpan) && (r.boxSpan as number) > 1) node.boxSpan = Math.min(r.boxSpan as number, MAX_SPAN);
   }
   const p = r.pos as Record<string, unknown> | undefined;
   if (depth === 1 && r.free === true) {

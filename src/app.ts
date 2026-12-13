@@ -3,7 +3,7 @@ import {
   PALETTE, createMap, findNode, addChild, addSibling, removeNode,
   setText, setColor, setFormat, sanitize, countNodes, defaultBold, walk,
   toggleCollapsed, isInside, visibleAncestor, moveNode, shiftNode, offsetNode, hasOffsets, clearOffsets,
-  addFree, toggleBoxed, setBoxLabel, setSignature, addLink, setLinkLabel, removeLink, canCollapse,
+  addFree, toggleBoxed, frameMembers, frameForSelection, setFrame, setBoxLabel, setSignature, addLink, setLinkLabel, removeLink, canCollapse,
   type MapNode, type DropPosition, type Side,
 } from './model';
 import {
@@ -53,6 +53,8 @@ interface State {
   editing: { id: string; original: string } | null;
   /** Режим стрілки: від якого вузла (чекаємо дотику до цілі). */
   linking: string | null;
+  /** Вибір вузлів для рамки (вузол разом з усією своєю гілкою). */
+  group: string[] | null;
   view: View;
   layout: MapLayout;
 }
@@ -63,6 +65,7 @@ const state: State = {
   selected: null,
   editing: null,
   linking: null,
+  group: null,
   view: { x: 0, y: 0, k: 1 },
   layout: { items: [], edges: [], boxes: [], links: [], bounds: { x: 0, y: 0, w: 0, h: 0 } },
 };
@@ -146,10 +149,10 @@ function svgEl<K extends keyof SVGElementTagNameMap>(name: K, attrs: Record<stri
   return el;
 }
 
-function renderNode(it: LayoutItem): SVGGElement {
-  const selected = it.node.id === state.selected;
+function renderNode(it: LayoutItem, picked: Set<string>): SVGGElement {
+  const selected = it.node.id === state.selected && !state.group;
   const g = svgEl('g', {
-    class: 'node' + (it.depth === 0 ? ' root' : '') + (selected ? ' selected' : ''),
+    class: 'node' + (it.depth === 0 ? ' root' : '') + (selected ? ' selected' : '') + (picked.has(it.node.id) ? ' picked' : ''),
     id: 'node-' + it.node.id,
     'data-id': it.node.id,
     role: 'treeitem',
@@ -211,7 +214,19 @@ function linkName(fromId: string, toId: string): string {
 
 function frameName(id: string): string {
   const n = findNode(state.root, id);
-  return `Рамка гілки «${n ? nodeName(n) : ''}»` + (n?.boxLabel ? ` (${n.boxLabel})` : '');
+  const members = frameMembers(state.root, id);
+  const names = members.map((m) => `«${nodeName(m)}»`).join(', ');
+  return (members.length > 1 ? `Рамка навколо ${names}` : `Рамка гілки ${names}`) + (n?.boxLabel ? ` (${n.boxLabel})` : '');
+}
+
+/** Вибрані для рамки вузли разом з усіма дочірніми — їх підсвічуємо. */
+function pickedIds(): Set<string> {
+  const out = new Set<string>();
+  for (const id of state.group ?? []) {
+    const n = findNode(state.root, id);
+    if (n) walk(n, (c) => { out.add(c.id); });
+  }
+  return out;
 }
 
 // Рамки — під лініями; їхні підписи — у верхньому шарі разом з підписами стрілок.
@@ -296,12 +311,24 @@ function render(): void {
     const { color, width } = edgeStyle(e.to);
     return svgEl('path', { class: 'edge', 'data-to': e.to.node.id, d: edgePath(e.from, e.to).d, stroke: color, 'stroke-width': width });
   }));
-  nodesG.replaceChildren(...items.map(renderNode), ...items.map(renderFold).filter((g) => g !== null));
+  const picked = pickedIds();
+  nodesG.replaceChildren(...items.map((it) => renderNode(it, picked)), ...items.map(renderFold).filter((g) => g !== null));
   dropHintG.replaceChildren();
   renderFrames();
   renderLinks();
   svg.classList.toggle('linking', state.linking !== null);
   $('link-hint').hidden = state.linking === null;
+  svg.classList.toggle('grouping', state.group !== null);
+  $('group-bar').hidden = state.group === null;
+  if (state.group) {
+    const n = state.group.length;
+    // на телефоні — лише лічильник, щоб смуга не закривала карту
+    const hint = document.createElement('span');
+    hint.className = 'wide-only';
+    hint.textContent = ' — торкніться ще сусідніх або обведіть';
+    $('group-count').replaceChildren(n ? `Вибрано ${n} ${plural(n, 'вузол', 'вузли', 'вузлів')}` : 'Торкніться вузлів', ...(n ? [hint] : []));
+    button('group-frame').disabled = n === 0;
+  }
 
   if (state.selected) svg.setAttribute('aria-activedescendant', 'node-' + state.selected);
   else svg.removeAttribute('aria-activedescendant');
@@ -366,7 +393,7 @@ const isNarrow = (): boolean => window.matchMedia('(max-width: 700px)').matches;
 
 // Дії з вузлом: на компʼютері — біля вузла, на телефоні — нижня панель (CSS).
 function placeTools(): void {
-  const node = state.selected && !state.editing && !state.linking && gesture?.type !== 'drag'
+  const node = state.selected && !state.editing && !state.linking && !state.group && gesture?.type !== 'drag'
     ? findNode(state.root, state.selected) : null;
   tools.hidden = !node;
   stage.style.setProperty('--tools-h', node && isNarrow() ? tools.offsetHeight + 'px' : '0px');
@@ -595,13 +622,49 @@ function doToggleFold(id: string): void {
   render();
 }
 
-// Кнопка «Рамка»: немає рамки — додає й одразу пропонує підписати; є — відкриває підпис і «Прибрати».
+// Кнопка «Рамка»: є рамка — відкриває підпис і «Прибрати»;
+// немає — вибір вузлів для рамки, вибраний вузол уже в ній.
 function doToggleBox(): void {
   const id = state.selected;
   if (!id || id === state.root.id) return;
   finishEdit(true);
-  if (!findNode(state.root, id)?.boxed) change(() => toggleBoxed(state.root, id));
-  openFrameDialog(id);
+  if (findNode(state.root, id)?.boxed) { openFrameDialog(id); return; }
+  startGroup([id]);
+}
+
+function startGroup(ids: string[]): void {
+  finishEdit(true);
+  state.linking = null;
+  state.group = ids.filter((id) => id !== state.root.id);
+  render();
+}
+
+function togglePicked(id: string): void {
+  if (!state.group || id === state.root.id) return;
+  const i = state.group.indexOf(id);
+  if (i >= 0) state.group.splice(i, 1);
+  else state.group.push(id);
+  state.selected = id;
+  render();
+}
+
+function cancelGroup(): void {
+  if (state.group === null) return;
+  state.group = null;
+  render();
+}
+
+function finishGroup(): void {
+  if (!state.group?.length) return;
+  const frame = frameForSelection(state.root, state.group);
+  if (!frame) {
+    toast('Однією рамкою можна обвести лише сусідні вузли: дочірні одного вузла, біля центру — з одного боку.');
+    return;
+  }
+  state.group = null;
+  state.selected = frame.first;
+  change(() => setFrame(state.root, frame.first, frame.span));
+  openFrameDialog(frame.first);
 }
 
 const frameDialog = $<HTMLDialogElement>('frame-dialog');
@@ -797,7 +860,7 @@ interface DropTarget { id: string; position: DropPosition; side?: Side }
 type Gesture =
   | {
     type: 'tap' | 'pan'; start: Point; last: Point; nodeId: string | null; foldId: string | null;
-    linkKey: string | null; frameId: string | null; touch: boolean;
+    linkKey: string | null; frameId: string | null; touch: boolean; multi: boolean;
   }
   | { type: 'drag'; start: Point; last: Point; nodeId: string; target: DropTarget | null }
   | { type: 'pinch'; dist: number }
@@ -826,9 +889,10 @@ svg.addEventListener('pointerdown', (e) => {
     const frameId = foldId || linkKey ? null : target.closest<SVGElement>('[data-frame-hit]')?.dataset.frameHit ?? null;
     const nodeId = foldId || linkKey || frameId ? null : target.closest<SVGGElement>('[data-id]')?.dataset.id ?? null;
     const touch = e.pointerType !== 'mouse';
-    gesture = { type: 'tap', start: p, last: p, nodeId, foldId, linkKey, frameId, touch };
+    const multi = e.ctrlKey || e.metaKey || e.shiftKey;
+    gesture = { type: 'tap', start: p, last: p, nodeId, foldId, linkKey, frameId, touch, multi };
     // на сенсорному екрані вузол перетягують, притримавши палець: звичайний рух — це прокрутка полотна
-    if (touch && nodeId && nodeId !== state.root.id && !state.editing && !state.linking) {
+    if (touch && nodeId && nodeId !== state.root.id && !state.editing && !state.linking && !state.group) {
       holdTimer = window.setTimeout(() => {
         if (gesture?.type === 'tap' && gesture.nodeId === nodeId) {
           navigator.vibrate?.(15);
@@ -861,7 +925,7 @@ svg.addEventListener('pointermove', (e) => {
     clearTimeout(holdTimer);
     const { nodeId } = gesture;
     // мишею вузол тягнеться одразу; корінь не рухається — тягнемо полотно
-    if (!gesture.touch && nodeId && nodeId !== state.root.id && !state.editing && !state.linking) {
+    if (!gesture.touch && nodeId && nodeId !== state.root.id && !state.editing && !state.linking && !state.group) {
       startDrag(nodeId, gesture.start);
       moveDrag(p);
       return;
@@ -886,7 +950,16 @@ function endPointer(e: PointerEvent): void {
     if (e.type === 'pointerup') finishDrag(); else cancelDrag();
   } else if (gesture?.type === 'tap' && e.type === 'pointerup') {
     if (gesture.foldId) doToggleFold(gesture.foldId);
-    else if (gesture.linkKey && !state.linking) {
+    else if (state.group) {
+      if (gesture.nodeId) togglePicked(gesture.nodeId);
+      else if (!gesture.frameId && !gesture.linkKey) cancelGroup();
+    } else if (gesture.multi && gesture.nodeId && gesture.nodeId !== state.root.id) {
+      // Ctrl/Shift + клік — вибір кількох вузлів для рамки
+      const first = state.selected && state.selected !== state.root.id && state.selected !== gesture.nodeId ? [state.selected] : [];
+      startGroup([...first, gesture.nodeId]);
+      state.selected = gesture.nodeId;
+      render();
+    } else if (gesture.linkKey && !state.linking) {
       const [from, to] = gesture.linkKey.split('|');
       openLinkDialog(from, to);
     } else if (gesture.frameId && !state.linking) openFrameDialog(gesture.frameId);
@@ -1108,6 +1181,8 @@ document.addEventListener('keydown', (e) => {
   if (mod && !e.altKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
 
   if (state.linking && e.key === 'Escape') { e.preventDefault(); cancelLinking(); return; }
+  if (state.group && e.key === 'Escape') { e.preventDefault(); cancelGroup(); return; }
+  if (state.group && e.key === 'Enter' && e.target === svg) { e.preventDefault(); finishGroup(); return; }
   if (e.target !== svg) return;
   if (!state.selected && NODE_KEYS.includes(e.key)) {
     if (e.key === 'Tab') return; // нічого не виділено — Tab веде далі сторінкою
@@ -1187,6 +1262,8 @@ const actions: Record<string, () => void> = {
   'auto-layout': doAutoLayout,
   'add-link': startLinking,
   'link-cancel': cancelLinking,
+  'group-frame': finishGroup,
+  'group-cancel': cancelGroup,
   'toggle-box': doToggleBox,
   'add-free': () => doAddFree(),
   signature: openSignature,

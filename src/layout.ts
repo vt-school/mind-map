@@ -2,7 +2,7 @@
 // і ліворуч (бік зберігається в моделі), нащадки — далі від центру.
 // Ті самі розміри й рядки використовують і SVG, і PNG.
 
-import { isSide, defaultBold, countNodes, visibleAncestor, walk, PALETTE, type MapNode, type Side, type TextFormat } from './model';
+import { isSide, defaultBold, countNodes, visibleAncestor, walk, frameMembers, PALETTE, type MapNode, type Side, type TextFormat } from './model';
 
 export const FONT_FAMILY = '"Noto Sans", sans-serif';
 const H_GAP = 56; // між рівнями
@@ -43,6 +43,8 @@ export interface LayoutItem {
 /** Рамка навколо гілки. */
 export interface LayoutBox extends Bounds {
   id: string;
+  /** Вузли, які обводить рамка (id — перший з них). */
+  members: string[];
   color: string;
   label: string;
 }
@@ -190,6 +192,9 @@ interface Subtree {
   box: Box;
   kids: Subtree[];
   kidsHeight: number;
+  /** Місце під рамки: над першим і під останнім вузлом рамки. */
+  padTop: number;
+  padBottom: number;
   total: number;
 }
 
@@ -218,11 +223,18 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
     const folded = node.collapsed && !expandAll;
     const children = depth === 0 ? node.children.filter((c) => !c.free) : node.children;
     const kids = folded ? [] : children.map((c) => build(c, depth + 1));
-    const kidsHeight = stackHeight(kids);
-    // рамка забирає трохи місця згори й знизу, щоб не налазити на сусідні гілки
+    // рамка забирає трохи місця над першим і під останнім своїм вузлом, щоб не налазити на сусідів;
     // з підписом — більше, бо підпис сидить на верхній лінії рамки
-    const pad = node.boxed && depth > 0 ? BOX_PAD * 2 + (node.boxLabel ? 16 : 0) : 0;
-    return { node, depth, box, kids, kidsHeight, total: Math.max(box.h, kidsHeight) + pad };
+    const byId = new Map(kids.map((k) => [k.node.id, k]));
+    for (const k of kids) {
+      const members = frameMembers(root, k.node.id).map((m) => byId.get(m.id)).filter((m) => m !== undefined);
+      if (!members.length) continue;
+      members[0].padTop += BOX_PAD + (k.node.boxLabel ? 16 : 0);
+      members[members.length - 1].padBottom += BOX_PAD;
+    }
+    for (const k of kids) k.total += k.padTop + k.padBottom;
+    const kidsHeight = stackHeight(kids);
+    return { node, depth, box, kids, kidsHeight, padTop: 0, padBottom: 0, total: Math.max(box.h, kidsHeight) };
   }
 
   // edgeX — край батька, від якого ростемо.
@@ -230,7 +242,8 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
   function place(t: Subtree, side: Side, edgeX: number, top: number, parentItem: LayoutItem | null, shift = { x: 0, y: 0 }): void {
     const { box } = t;
     const own = { x: shift.x + (t.node.offset?.x ?? 0), y: shift.y + (t.node.offset?.y ?? 0) };
-    const autoY = top + (t.total - box.h) / 2;
+    const inner = t.total - t.padTop - t.padBottom;
+    const autoY = top + t.padTop + (inner - box.h) / 2;
     const autoX = side > 0 ? edgeX : edgeX - box.w;
     const x = autoX + own.x;
     const y = autoY + own.y;
@@ -243,7 +256,7 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
     };
     items.push(item);
     if (parentItem) edges.push({ from: parentItem, to: item });
-    let childTop = top + (t.total - t.kidsHeight) / 2;
+    let childTop = top + t.padTop + (inner - t.kidsHeight) / 2;
     const childEdge = side > 0 ? autoX + box.w + H_GAP : autoX - H_GAP;
     for (const k of t.kids) {
       place(k, side, childEdge, childTop, item, own);
@@ -297,19 +310,25 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
   for (const it of items) {
     if (!it.node.boxed || it.depth === 0) continue;
     let minX = it.x; let minY = it.y; let maxX = it.x + it.w; let maxY = it.y + it.h;
-    walk(it.node, (n) => {
-      const o = byId.get(n.id);
-      if (!o) return;
-      minX = Math.min(minX, o.x); minY = Math.min(minY, o.y);
-      maxX = Math.max(maxX, o.x + o.w); maxY = Math.max(maxY, o.y + o.h);
-    });
-    if (it.hidden) {
-      const f = foldCenter(it);
-      minX = Math.min(minX, f.x - FOLD_R); maxX = Math.max(maxX, f.x + FOLD_R);
+    const ids: string[] = [];
+    for (const m of frameMembers(root, it.node.id)) {
+      const mi = byId.get(m.id);
+      if (!mi) continue;
+      ids.push(m.id);
+      walk(m, (n) => {
+        const o = byId.get(n.id);
+        if (!o) return;
+        minX = Math.min(minX, o.x); minY = Math.min(minY, o.y);
+        maxX = Math.max(maxX, o.x + o.w); maxY = Math.max(maxY, o.y + o.h);
+      });
+      if (mi.hidden) {
+        const f = foldCenter(mi);
+        minX = Math.min(minX, f.x - FOLD_R); maxX = Math.max(maxX, f.x + FOLD_R);
+      }
     }
     const lift = it.node.boxLabel ? 8 : 0;
     boxes.push({
-      id: it.node.id, color: lineColor(it.node), label: it.node.boxLabel ?? '',
+      id: it.node.id, members: ids, color: lineColor(it.node), label: it.node.boxLabel ?? '',
       x: minX - BOX_PAD, y: minY - BOX_PAD - lift, w: maxX - minX + BOX_PAD * 2, h: maxY - minY + BOX_PAD * 2 + lift,
     });
   }

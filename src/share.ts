@@ -11,6 +11,7 @@
 // Формат уже в обігу: змінюючи його, лишай читання старих посилань.
 
 import {
+  MAX_SPAN,
   makeNode, isColor, isSide, cleanFormat, walk, pruneLinks, MAX_TEXT, MAX_LABEL, MAX_SIGNATURE, MAX_BOX_LABEL,
   type MapNode, type MapLink, type TextFormat,
 } from './model';
@@ -23,7 +24,7 @@ export const LONG_LINK = 4000;
 type PackedLink = number | [number, string];
 type Packed = [
   text: string, color: number, children?: Packed[] | 0, side?: number, flags?: number,
-  links?: PackedLink[] | 0, pos?: [number, number] | 0, signature?: string | 0, boxLabel?: string | 0,
+  links?: PackedLink[] | 0, pos?: [number, number] | 0, signature?: string | 0, boxLabel?: string | 0, boxSpan?: number | 0,
 ];
 
 // Біти: 1 — жирний, 2 — явно не жирний, 4 — курсив, 8 — підкреслений,
@@ -64,7 +65,7 @@ function packTree(root: MapNode): Packed {
     const arr: Packed = [
       node.text, node.color ?? -1, node.children.map((c) => pack(c, depth + 1)), node.side ?? 0, flags,
       links, node.free && node.pos ? [node.pos.x, node.pos.y] : 0, depth === 0 ? node.signature ?? 0 : 0,
-      node.boxed ? node.boxLabel ?? 0 : 0,
+      node.boxed ? node.boxLabel ?? 0 : 0, node.boxed ? (node.boxSpan ?? 0) : 0,
     ];
     // хвостові порожні поля не пишемо: так коротше, і старі посилання мають той самий вигляд
     while (arr.length > 2 && isEmpty(arr[arr.length - 1])) arr.pop();
@@ -79,7 +80,7 @@ function unpackTree(data: unknown): MapNode {
 
   function unpack(arr: unknown, depth: number): MapNode {
     if (!Array.isArray(arr) || depth > 50) throw new Error('Некоректні дані');
-    const [text, color, children = [], side, flags, links, pos, signature, boxLabel] = arr as unknown[];
+    const [text, color, children = [], side, flags, links, pos, signature, boxLabel, boxSpan] = arr as unknown[];
     const kids = children === 0 ? [] : children;
     if (!Array.isArray(kids)) throw new Error('Некоректні дані');
     const node = makeNode(String(text ?? '').slice(0, MAX_TEXT), isColor(color) ? color : null);
@@ -93,6 +94,7 @@ function unpackTree(data: unknown): MapNode {
     if (bits & BOXED && depth > 0) {
       node.boxed = true;
       if (typeof boxLabel === 'string' && boxLabel.trim()) node.boxLabel = boxLabel.trim().slice(0, MAX_BOX_LABEL);
+      if (Number.isInteger(boxSpan) && (boxSpan as number) > 1) node.boxSpan = Math.min(boxSpan as number, MAX_SPAN);
     }
     if (bits & FREE && depth === 1) {
       node.free = true;
