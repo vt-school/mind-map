@@ -6,6 +6,7 @@
 <title>Карта знань</title>
 <meta name="description" content="Простий редактор карт знань українською. Без реєстрації: карта зберігається на пристрої, ділитися можна посиланням або зображенням.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script type="module" src="/src/app.ts"></script>
 </head>
 <body>
@@ -19,10 +20,13 @@
   <symbol id="i-child" viewBox="0 0 24 24"><rect x="2" y="7" width="9" height="10" rx="2"/><path d="M11 12h3"/><rect x="14" y="8.5" width="8" height="7" rx="1.5" stroke-dasharray="2.5 2"/></symbol>
   <symbol id="i-sibling" viewBox="0 0 24 24"><path d="M2 12h3M5 6v12M5 6h3M5 18h3"/><rect x="8" y="3" width="13" height="6" rx="1.5"/><rect x="8" y="15" width="13" height="6" rx="1.5" stroke-dasharray="2.5 2"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-tidy" viewBox="0 0 24 24"><rect x="2" y="10" width="7" height="4" rx="1"/><rect x="15" y="4" width="7" height="4" rx="1"/><rect x="15" y="16" width="7" height="4" rx="1"/><path d="M9 12h3M12 6v12M12 6h3M12 18h3"/></symbol>
   <symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-maps" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></symbol>
 </svg>
 
@@ -31,6 +35,7 @@
   <button type="button" class="icon-btn" id="undo" aria-label="Скасувати" title="Скасувати (Ctrl+Z)" disabled><svg class="i"><use href="#i-undo"/></svg></button>
   <button type="button" class="icon-btn" id="redo" aria-label="Повторити" title="Повторити (Ctrl+Shift+Z)" disabled><svg class="i"><use href="#i-redo"/></svg></button>
   <div class="spacer"></div>
+  <button type="button" class="btn wide-only" id="my-maps" aria-haspopup="dialog"><svg class="i"><use href="#i-maps"/></svg>Мої карти</button>
   <button type="button" class="btn wide-only" id="new-map"><svg class="i"><use href="#i-new"/></svg>Нова карта</button>
   <button type="button" class="btn wide-only" id="save-png"><svg class="i"><use href="#i-image"/></svg>Зберегти як зображення</button>
   <button type="button" class="btn primary wide-only" id="share"><svg class="i"><use href="#i-link"/></svg>Поділитися посиланням</button>
@@ -39,9 +44,9 @@
 
 <main class="stage" id="stage">
   <svg id="canvas" class="canvas" tabindex="0" role="tree" aria-label="Карта знань" aria-describedby="keys-help">
-    <g id="viewport"><g id="edges"></g><g id="nodes"></g></g>
+    <g id="viewport"><g id="edges"></g><g id="nodes"></g><g id="drop-hint"></g></g>
   </svg>
-  <p id="keys-help" class="visually-hidden">Стрілки — перехід між вузлами. Tab — дочірній вузол, Enter — сусідній, F2 — змінити текст, Delete — видалити, Ctrl+B, Ctrl+I, Ctrl+U — жирний, курсив, підкреслений.</p>
+  <p id="keys-help" class="visually-hidden">Стрілки — перехід між вузлами. Tab — дочірній вузол, Enter — сусідній, F2 — змінити текст, Delete — видалити, пробіл — згорнути чи розгорнути гілку, Alt зі стрілками вгору чи вниз — переставити вузол, Ctrl+B, Ctrl+I, Ctrl+U — жирний, курсив, підкреслений.</p>
 
   <div class="editor" id="editor" hidden>
     <label for="editor-text" class="visually-hidden">Текст вузла</label>
@@ -71,6 +76,7 @@
     <button type="button" class="icon-btn wide-only" id="zoom-out" aria-label="Зменшити" title="Зменшити"><svg class="i"><use href="#i-minus"/></svg></button>
     <span class="zoom-level wide-only" id="zoom-level" aria-live="off">100%</span>
     <button type="button" class="icon-btn wide-only" id="zoom-in" aria-label="Збільшити" title="Збільшити"><svg class="i"><use href="#i-plus"/></svg></button>
+    <button type="button" class="icon-btn" id="auto-layout" hidden aria-label="Розкласти автоматично" title="Розкласти автоматично: повернути пересунуті вузли на місця"><svg class="i"><use href="#i-tidy"/></svg></button>
     <button type="button" class="btn fit" id="fit" aria-label="Показати всю карту" title="Показати всю карту"><svg class="i"><use href="#i-fit"/></svg><span class="wide-only">Показати всю карту</span></button>
   </div>
 </main>
@@ -96,11 +102,23 @@
 
 <dialog id="menu-dialog" class="dialog sheet" aria-label="Ще">
   <div class="grip" aria-hidden="true"></div>
+  <button type="button" class="menu-item" data-action="maps"><span class="mi-icon"><svg class="i"><use href="#i-maps"/></svg></span><span><b>Мої карти</b><small>Усі карти на цьому пристрої</small></span></button>
   <button type="button" class="menu-item" data-action="share"><span class="mi-icon"><svg class="i"><use href="#i-link"/></svg></span><span><b>Поділитися посиланням</b><small>Учитель побачить карту й зможе змінювати свою копію</small></span></button>
   <button type="button" class="menu-item" data-action="png"><span class="mi-icon"><svg class="i"><use href="#i-image"/></svg></span><span><b>Зберегти як зображення</b><small>Картинка PNG з усією картою</small></span></button>
+  <button type="button" class="menu-item" data-action="auto" id="menu-auto"><span class="mi-icon"><svg class="i"><use href="#i-tidy"/></svg></span><span><b>Розкласти автоматично</b><small>Повернути пересунуті вузли на місця</small></span></button>
   <button type="button" class="menu-item" data-action="fit"><span class="mi-icon"><svg class="i"><use href="#i-fit"/></svg></span><span><b>Показати всю карту</b><small>Вмістити карту в екран</small></span></button>
-  <button type="button" class="menu-item" data-action="new"><span class="mi-icon"><svg class="i"><use href="#i-new"/></svg></span><span><b>Нова карта</b><small>Попередню поверне кнопка «Скасувати»</small></span></button>
+  <button type="button" class="menu-item" data-action="new"><span class="mi-icon"><svg class="i"><use href="#i-new"/></svg></span><span><b>Нова карта</b><small>Поточна лишиться в «Мої карти»</small></span></button>
   <button type="button" class="btn close-sheet" data-close>Закрити</button>
+</dialog>
+
+<dialog id="maps-dialog" class="dialog" aria-labelledby="maps-title">
+  <div class="dialog-head">
+    <h2 id="maps-title">Мої карти</h2>
+    <button type="button" class="icon-btn plain" data-close aria-label="Закрити"><svg class="i"><use href="#i-close"/></svg></button>
+  </div>
+  <p class="hint">Карти зберігаються лише в цьому браузері на цьому пристрої.</p>
+  <ul class="maps-list" id="maps-list" aria-label="Список карт"></ul>
+  <button type="button" class="btn primary" id="maps-new"><svg class="i"><use href="#i-new"/></svg>Нова карта</button>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

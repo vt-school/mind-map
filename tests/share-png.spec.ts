@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { openEditor, node, button, buildPlants, mapOf } from './helpers';
+import { openEditor, node, button, buildPlants, mapOf, renameNode, openMyMaps } from './helpers';
 import { encodeMap, decodeMap } from '../src/share';
 import { makeNode, type MapNode } from '../src/model';
 
@@ -74,17 +74,19 @@ test('поділитися посиланням: інший відкриває �
   const teacher = await browser.newContext(testInfo.project.use);
   const tp = await teacher.newPage();
   await openEditor(tp);
-  await tp.evaluate(() => localStorage.clear());
+  await renameNode(tp, 'Тема', 'План уроку');
   await openEditor(tp, url);
   expect(await mapOf(tp)).toEqual(original);
   await expect(tp).not.toHaveURL(/#m=/);
-  // копію можна змінювати, а «Скасувати» повертає його власну карту
+  // копію можна змінювати, а власна карта вчителя лишилася в «Мої карти»
   await node(tp, 'кисень').click();
   await button(tp, 'Видалити вузол').click();
   await expect(node(tp, 'кисень')).toHaveCount(0);
-  await button(tp, 'Скасувати').click();
-  await button(tp, 'Скасувати').click();
-  await expect(node(tp, 'Тема')).toHaveCount(1);
+  const maps = await openMyMaps(tp, isMobile);
+  await expect(maps.getByRole('listitem')).toHaveCount(2);
+  await maps.getByRole('button', { name: 'Відкрити карту «План уроку»' }).click();
+  await expect(node(tp, 'План уроку')).toHaveCount(1);
+  await expect(tp.getByRole('treeitem')).toHaveCount(1);
   await teacher.close();
 
   // карта учня не змінилася
@@ -104,6 +106,7 @@ test('велика карта: попередження й кнопка зобр
     }
     root.children.push(b);
   }
+  // ключ першої версії (одна карта) — заодно перевіряємо перенесення в «Мої карти»
   await page.evaluate((json) => localStorage.setItem('mind-map:v1', json), JSON.stringify({ root }));
   await openEditor(page);
   const dialog = await openShareDialog(page, isMobile);

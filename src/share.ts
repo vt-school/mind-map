@@ -1,7 +1,7 @@
 // Карта в посиланні: модель → компактний JSON → deflate-raw → base64url.
 // Формат: #m=1.<дані>. Вузол — масив [текст, колір, діти, бік, формат]:
 //   колір -1 = білий; бік (1 / -1) є лише в гілок першого рівня, інакше 0;
-//   формат — бітова маска (див. packFormat), є лише якщо не 0.
+//   прапорці — бітова маска (див. packFlags): форматування й згортання, є лише якщо не 0.
 // Хвостові поля необовʼязкові, тож посилання без форматування не змінилися.
 // Формат уже в обігу: змінюючи його, лишай читання старих посилань.
 
@@ -15,7 +15,8 @@ export const LONG_LINK = 4000;
 type Packed = [text: string, color: number, children?: Packed[], side?: number, format?: number];
 
 // Біти: 1 — жирний, 2 — явно не жирний, 4 — курсив, 8 — підкреслений,
-// 16 — менший розмір, 32 — більший.
+// 16 — менший розмір, 32 — більший, 64 — гілку згорнуто.
+const COLLAPSED = 64;
 export function packFormat(f: TextFormat | undefined): number {
   if (!f) return 0;
   return (f.bold === true ? 1 : 0) | (f.bold === false ? 2 : 0) | (f.italic ? 4 : 0)
@@ -34,7 +35,8 @@ export function unpackFormat(bits: unknown): TextFormat | undefined {
 }
 
 function pack(node: MapNode): Packed {
-  const arr: Packed = [node.text, node.color ?? -1, node.children.map(pack), node.side ?? 0, packFormat(node.format)];
+  const flags = packFormat(node.format) | (node.collapsed ? COLLAPSED : 0);
+  const arr: Packed = [node.text, node.color ?? -1, node.children.map(pack), node.side ?? 0, flags];
   // хвостові порожні поля не пишемо: так коротше, і старі посилання мають той самий вигляд
   const isEmpty = (v: unknown) => v === 0 || (Array.isArray(v) && v.length === 0);
   while (arr.length > 2 && isEmpty(arr[arr.length - 1])) arr.pop();
@@ -53,6 +55,7 @@ function unpack(arr: unknown, depth = 0): MapNode {
   if (depth === 1 && isSide(side)) node.side = side;
   const f = unpackFormat(format);
   if (f) node.format = f;
+  if (Number.isInteger(format) && (format as number) & COLLAPSED && node.children.length) node.collapsed = true;
   return node;
 }
 

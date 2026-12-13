@@ -1,8 +1,5 @@
 import { test, expect } from '@playwright/test';
-import {
-  openEditor, node, button, typeText, addChild, fit, selectNode,
-  renameNode, mapOf, buildPlants,
-} from './helpers';
+import { openEditor, node, button, typeText, addChild, fit, selectNode, renameNode, mapOf, buildPlants, newMap, openMyMaps } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await openEditor(page);
@@ -83,17 +80,15 @@ test('автозбереження: після перезавантаження 
   await expect(node(page, 'кисень')).toHaveCount(1);
 });
 
-test('«Нова карта» замінює карту, «Скасувати» повертає попередню', async ({ page, isMobile }) => {
+test('«Нова карта» відкриває чисту карту, попередня лишається в «Мої карти»', async ({ page, isMobile }) => {
   await buildPlants(page);
-  if (isMobile) {
-    await button(page, 'Ще').click();
-    await page.getByRole('dialog', { name: 'Ще' }).getByRole('button', { name: /Нова карта/ }).click();
-  } else {
-    await button(page, 'Нова карта').click();
-  }
+  await newMap(page, isMobile);
   await expect(page.getByRole('treeitem')).toHaveCount(1);
-  await expect(node(page, 'Тема')).toHaveCount(1);
-  await button(page, 'Скасувати').click();
+  await typeText(page, 'Тварини'); // нова карта одразу просить назву
+  await expect(node(page, 'Тварини')).toHaveCount(1);
+  const dialog = await openMyMaps(page, isMobile);
+  await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  await dialog.getByRole('button', { name: 'Відкрити карту «Рослини»' }).click();
   await expect(page.getByRole('treeitem')).toHaveCount(6);
 });
 

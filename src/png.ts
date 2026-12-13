@@ -1,6 +1,6 @@
 // PNG малюємо на canvas з моделі, а не знімком сторінки.
 
-import { layoutMap, edgePath, fontString, loadFonts, usesItalic } from './layout';
+import { layoutMap, edgePath, edgeStyle, fontString, loadFonts, usesItalic } from './layout';
 import { PALETTE, type MapNode } from './model';
 
 const MARGIN = 40;
@@ -12,7 +12,8 @@ export function nodeFill(node: MapNode): string {
 
 export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ blob: Blob; width: number; height: number }> {
   await loadFonts(usesItalic(root));
-  const { items, edges, bounds } = layoutMap(root);
+  // на зображенні — уся карта, навіть згорнуті гілки
+  const { items, edges, bounds } = layoutMap(root, { expandAll: true });
   const w = bounds.w + MARGIN * 2;
   const h = bounds.h + MARGIN * 2;
   const k = Math.min(scale, Math.sqrt(MAX_AREA / (w * h)));
@@ -27,10 +28,12 @@ export async function renderPng(root: MapNode, { scale = 2 } = {}): Promise<{ bl
   g.fillStyle = '#ffffff';
   g.fillRect(bounds.x - MARGIN, bounds.y - MARGIN, w, h);
 
-  g.strokeStyle = '#9ca3af';
-  g.lineWidth = 2;
+  g.lineCap = 'round';
   for (const e of edges) {
     const p = edgePath(e.from, e.to);
+    const st = edgeStyle(e.to);
+    g.strokeStyle = st.color;
+    g.lineWidth = st.width;
     g.beginPath();
     g.moveTo(p.x1, p.y1);
     g.bezierCurveTo(p.mx, p.y1, p.mx, p.y2, p.x2, p.y2);
