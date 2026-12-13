@@ -166,8 +166,14 @@ button:disabled { cursor: default; }
 @media (min-width: 701px) and (max-width: 1279px) {
   .topbar .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .topbar .btn:not(.primary) { padding: 0 12px; }
-  .node-tools { flex-wrap: wrap; max-width: 440px; }
+  /* панель у кілька рядків: дії з підписами, далі форматування й кольори */
+  .node-tools { flex-wrap: wrap; width: 440px; }
   .node-tools .sep { display: none; }
+  .node-tools > .tool { flex: 1; width: auto; height: 56px; }
+  .node-tools > .tool .cap { display: block; }
+  .node-tools .fmt, .node-tools .swatches { flex-basis: 100%; }
+  .node-tools .fmt .tool { flex: 1; }
+  .node-tools .swatches { justify-content: space-between; }
 }
 
 .toast { position: fixed; left: 50%; top: calc(var(--bar) + 12px); transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 32px); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; line-height: 1.4; opacity: 0; pointer-events: none; transition: opacity .2s; }
