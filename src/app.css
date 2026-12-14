@@ -99,7 +99,7 @@ button:disabled { cursor: default; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); font-size: 15px; font-weight: 500; white-space: nowrap; }
 .btn:hover:not(:disabled) { background: var(--hover); }
 .btn.primary { background: var(--ink); border-color: var(--ink); color: var(--paper); }
-.btn.primary:hover:not(:disabled) { opacity: .9; }
+.btn.primary:hover:not(:disabled) { background: var(--ink); opacity: .85; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
 .icon-btn:hover:not(:disabled) { background: var(--hover); }
 .icon-btn:disabled { color: var(--disabled); border-color: var(--soft); }
@@ -201,6 +201,11 @@ button:disabled { cursor: default; }
 .link-label rect { fill: var(--label-bg); }
 .link-label text { font: 400 14px 'Noto Sans', sans-serif; fill: var(--label-ink); }
 .link-label { cursor: pointer; }
+/* вибрану стрілку можна тягнути: за саму лінію, підпис чи кружечок посередині */
+svg:not(.linking) .link-hit.selected, svg:not(.linking) .link-label.selected { cursor: move; }
+.link-handle { fill: var(--paper); stroke: var(--accent); stroke-width: 2.5; cursor: move; }
+.link-handle-hit { fill: transparent; cursor: move; }
+svg.bending, svg.bending * { cursor: move !important; }
 .canvas.linking .node { cursor: crosshair; }
 .link-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 16px; background: var(--paper); border: 2px solid var(--accent); border-radius: 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); font-size: 15px; white-space: nowrap; }
 .group-bar { white-space: normal; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 16px); }

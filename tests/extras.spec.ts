@@ -277,6 +277,99 @@ test('меню стрілки: напрямок, підпис на місці, �
   expect(byText(await root(page), 'листок')?.links?.[1].dir).toBe('back');
 });
 
+test('стрілку можна пересунути: кінці лишаються на вузлах, вигин іде в посилання', async ({ page, isMobile }) => {
+  await buildPlants(page);
+  await selectNode(page, 'листок');
+  await button(page, 'Стрілка до іншого вузла').click();
+  await node(page, 'кисень').click();
+  await page.getByLabel('Підпис стрілки').press('Enter');
+  const tools = page.getByRole('toolbar', { name: 'Дії зі стрілкою' });
+  await expect(tools).toBeVisible();
+  await expect(tools.getByRole('button', { name: 'Звичайна дуга' })).toBeHidden();
+
+  const kysenId = byText(await root(page), 'кисень')?.id;
+  const line = page.locator(`path.link[data-link$="|${kysenId}"]`);
+  const startOf = async () => (await line.getAttribute('d'))?.match(/^M(\S+) (\S+)/)?.slice(1).map(Number) ?? [];
+  const startBefore = await startOf();
+  const handle = page.locator('.link-handle');
+  const h = await handle.boundingBox();
+  if (!h) throw new Error('Немає кружечка стрілки');
+  const from = { x: h.x + h.width / 2, y: h.y + h.height / 2 };
+  const to = { x: from.x + 40, y: from.y - 70 };
+  if (isMobile) {
+    // вибрану стрілку тягнуть пальцем без притримування
+    const cdp = await page.context().newCDPSession(page);
+    const point = (p: { x: number; y: number }) => [{ x: p.x, y: p.y, id: 1 }];
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(from) });
+    for (let i = 1; i <= 10; i += 1) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point({ x: from.x + (to.x - from.x) * i / 10, y: from.y + (to.y - from.y) * i / 10 }) });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } else {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 10 });
+    await page.mouse.up();
+  }
+
+  // середина дуги — там, куди відпустили; стрілка та сама й на тих самих вузлах
+  const after = await handle.boundingBox();
+  expect(Math.abs(after!.x + after!.width / 2 - to.x)).toBeLessThan(4);
+  expect(Math.abs(after!.y + after!.height / 2 - to.y)).toBeLessThan(4);
+  const links = byText(await root(page), 'листок')?.links ?? [];
+  expect(links).toHaveLength(1);
+  expect(links[0].to).toBe(kysenId);
+  expect(links[0].bend).toBeDefined();
+  // початок лінії лишився біля вузла «листок» (лише ковзнув по його краю)
+  const startAfter = await startOf();
+  expect(Math.hypot(startAfter[0] - startBefore[0], startAfter[1] - startBefore[1])).toBeLessThan(80);
+
+  expect(byText(await sharedMap(page, isMobile), 'листок')?.links?.[0].bend).toEqual(links[0].bend);
+
+  // «Звичайна дуга» повертає автоматичний вигин, «Скасувати» — знову вигнуту
+  await expect(tools.getByRole('button', { name: 'Звичайна дуга' })).toBeVisible();
+  await tools.getByRole('button', { name: 'Звичайна дуга' }).click();
+  expect(byText(await root(page), 'листок')?.links?.[0].bend).toBeUndefined();
+  await button(page, 'Скасувати').click();
+  expect(byText(await root(page), 'листок')?.links?.[0].bend).toEqual(links[0].bend);
+});
+
+test('зберегти як зображення: вікно вибору місця', async ({ page, isMobile }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.savedPng = null;
+    w.showSaveFilePicker = async (opts: { suggestedName: string }) => {
+      if (w.cancelSave) throw new DOMException('Скасовано', 'AbortError');
+      return {
+        createWritable: async () => {
+          const parts: Blob[] = [];
+          return {
+            write: async (b: Blob) => { parts.push(b); },
+            close: async () => {
+              const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+              w.savedPng = { name: opts.suggestedName, head: String.fromCharCode(...bytes.slice(1, 4)) };
+            },
+          };
+        },
+      };
+    };
+  });
+  await page.reload();
+  await buildPlants(page);
+  await fromMenu(page, isMobile, 'Зберегти як зображення');
+  await expect(page.getByText('Зображення збережено')).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).savedPng)).toEqual({ name: 'Рослини.png', head: 'PNG' });
+
+  // закрили вікно — нічого не зберігаємо й не кажемо, що збережено
+  await page.evaluate(() => { const w = window as unknown as Record<string, unknown>; w.cancelSave = true; w.savedPng = null; });
+  const toast = page.locator('#toast');
+  await expect(toast).not.toHaveClass(/show/, { timeout: 6000 });
+  await fromMenu(page, isMobile, 'Зберегти як зображення');
+  await page.waitForTimeout(500);
+  await expect(toast).not.toHaveClass(/show/);
+  expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).savedPng)).toBeNull();
+});
+
 test('режим стрілки скасовується дотиком до порожнього місця', async ({ page }) => {
   await buildPlants(page);
   await selectNode(page, 'листок');

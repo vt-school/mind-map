@@ -12,7 +12,7 @@
 
 import {
   MAX_SPAN, LINK_DIRS,
-  makeNode, isColor, isSide, cleanFormat, walk, pruneLinks, MAX_TEXT, MAX_LABEL, MAX_SIGNATURE, MAX_BOX_LABEL,
+  makeNode, isColor, isSide, cleanFormat, cleanBend, walk, pruneLinks, MAX_TEXT, MAX_LABEL, MAX_SIGNATURE, MAX_BOX_LABEL,
   type MapNode, type MapLink, type TextFormat,
 } from './model';
 
@@ -21,7 +21,7 @@ const VERSION = '1';
 /** Довше — попереджаємо, що месенджер може обрізати посилання. */
 export const LONG_LINK = 4000;
 
-type PackedLink = number | [number, string] | [number, string, number];
+type PackedLink = number | [number, string] | [number, string, number] | [number, string, number, number, number];
 type Packed = [
   text: string, color: number, children?: Packed[] | 0, side?: number, flags?: number,
   links?: PackedLink[] | 0, pos?: [number, number] | 0, signature?: string | 0, boxLabel?: string | 0, boxSpan?: number | 0,
@@ -61,7 +61,10 @@ function packTree(root: MapNode): Packed {
       const i = index.get(l.to);
       if (i === undefined) return [];
       // напрямок — номер у LINK_DIRS + 1; без напрямку й підпису — просто номер вузла (як у старих посиланнях)
-      if (l.dir) return [[i, l.label ?? '', LINK_DIRS.indexOf(l.dir) + 1] as [number, string, number]];
+      const dir = l.dir ? LINK_DIRS.indexOf(l.dir) + 1 : 0;
+      // вигин — ще два числа: [номер, підпис, напрямок, t, n]
+      if (l.bend) return [[i, l.label ?? '', dir, l.bend.t, l.bend.n]];
+      if (l.dir) return [[i, l.label ?? '', dir] as [number, string, number]];
       return [l.label ? [i, l.label] as [number, string] : i];
     });
     const arr: Packed = [
@@ -116,7 +119,7 @@ function unpackTree(data: unknown): MapNode {
   for (const [node, links] of pending) {
     const list: MapLink[] = [];
     for (const l of links) {
-      const [i, label, dir] = Array.isArray(l) ? l : [l, '', 0];
+      const [i, label, dir, bt, bn] = Array.isArray(l) ? l : [l, '', 0];
       const target = Number.isInteger(i) ? nodes[i as number] : undefined;
       if (!target) continue;
       const link: MapLink = { to: target.id };
@@ -124,6 +127,8 @@ function unpackTree(data: unknown): MapNode {
       if (text) link.label = text;
       const d = Number.isInteger(dir) ? LINK_DIRS[(dir as number) - 1] : undefined;
       if (d) link.dir = d;
+      const bend = cleanBend({ t: bt, n: bn });
+      if (bend) link.bend = bend;
       list.push(link);
     }
     if (list.length) node.links = list;

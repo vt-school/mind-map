@@ -52,6 +52,24 @@ export interface MapLink {
   to: string;
   label?: string;
   dir?: LinkDir;
+  /**
+   * Вигин, якщо стрілку пересунули вручну: вершина дуги відносно середини між центрами вузлів,
+   * у частках відстані між ними (t — уздовж, n — упоперек). Кінці лишаються на вузлах,
+   * а форма зберігається, хоч куди ці вузли пересунуть.
+   */
+  bend?: LinkBend;
+}
+
+export interface LinkBend { t: number; n: number }
+export const MAX_BEND = 4;
+
+/** Округлений і обмежений вигин; null — некоректний. */
+export function cleanBend(raw: unknown): LinkBend | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { t, n } = raw as Record<string, unknown>;
+  if (!Number.isFinite(t) || !Number.isFinite(n)) return null;
+  const fix = (v: number) => Math.round(Math.max(-MAX_BEND, Math.min(MAX_BEND, v)) * 1000) / 1000;
+  return { t: fix(t as number), n: fix(n as number) };
 }
 
 export const MAX_LABEL = 60;
@@ -313,6 +331,15 @@ export function setLinkDir(root: MapNode, from: string, to: string, dir: LinkDir
   else delete link.dir;
 }
 
+/** Вигнути стрілку; null — повернути автоматичну дугу. */
+export function setLinkBend(root: MapNode, from: string, to: string, bend: LinkBend | null): void {
+  const link = findNode(root, from)?.links?.find((l) => l.to === to);
+  if (!link) return;
+  const b = cleanBend(bend);
+  if (b) link.bend = b;
+  else delete link.bend;
+}
+
 export function removeLink(root: MapNode, from: string, to: string): void {
   const node = findNode(root, from);
   if (!node?.links) return;
@@ -517,6 +544,8 @@ export function sanitize(raw: unknown, depth = 0): MapNode {
         const label = typeof l.label === 'string' ? l.label.trim().slice(0, MAX_LABEL) : '';
         if (label) link.label = label;
         if (LINK_DIRS.includes(l.dir as LinkDir)) link.dir = l.dir as LinkDir;
+        const bend = cleanBend(l.bend);
+        if (bend) link.bend = bend;
         return link;
       });
     if (links.length) node.links = links;

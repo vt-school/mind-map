@@ -147,6 +147,46 @@ test('клавіатура: Tab, Enter, F2, стрілки, Delete', async ({ pa
   await expect(node(page, 'Дієслово')).toHaveCount(1);
 });
 
+test('Delete видаляє вузол і після кліку по кнопці панелі', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'на телефоні немає клавіатури');
+  await addChild(page, 'Гілка');
+  await button(page, 'Курсив').click(); // фокус тепер на кнопці, а не на полотні
+  await page.keyboard.press('Delete');
+  await expect(node(page, 'Гілка')).toHaveCount(0);
+  await button(page, 'Скасувати').click();
+  await expect(node(page, 'Гілка')).toHaveCount(1);
+});
+
+test('колесо миші: дрібні кроки масштабу, карта лишається по центру', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'на телефоні немає миші');
+  await addChild(page, 'Гілка');
+  await fit(page);
+  const view = () => page.evaluate(() => ({ ...window.mindMap.view }));
+  const stage = (await page.locator('#stage').boundingBox())!;
+  // точка карти посередині видимої частини (без нижньої смуги, як у «Показати всю карту»)
+  const atMiddle = (v: { x: number; y: number; k: number }) => ({ x: (stage.width / 2 - v.x) / v.k, y: ((stage.height - 72) / 2 - v.y) / v.k });
+  const v0 = await view();
+  const k0 = v0.k;
+  const m0 = atMiddle(v0);
+  // крутимо біля кута — карта не має «з'їжджати» туди
+  await page.mouse.move(stage.x + 40, stage.y + 40);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(async () => (await view()).k).toBeGreaterThan(k0);
+  const k1 = (await view()).k;
+  expect(k1 / k0).toBeGreaterThan(1.05);
+  expect(k1 / k0).toBeLessThan(1.15);
+  // з Ctrl — так само дрібно
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await expect.poll(async () => (await view()).k).toBeGreaterThan(k1);
+  expect((await view()).k / k1).toBeLessThan(1.15);
+  // точка карти посередині видимої частини лишається на місці — карта не «з'їжджає» до курсора
+  const m = atMiddle(await view());
+  expect(Math.abs(m.x - m0.x)).toBeLessThan(1);
+  expect(Math.abs(m.y - m0.y)).toBeLessThan(1);
+});
+
 test('на телефоні дії з вузлом — нижня панель з підписами', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'лише телефон');
   const tools = page.getByRole('toolbar', { name: 'Дії з вузлом' });
