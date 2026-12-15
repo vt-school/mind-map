@@ -3,7 +3,15 @@ import type { MapNode, TextFormat } from '../src/model';
 
 export interface PlainNode { text: string; color: number | null; format?: TextFormat; children: PlainNode[] }
 
+const plainDownloads = new WeakSet<Page>();
+
 export async function openEditor(page: Page, url = '/') {
+  // Chromium уміє вікно «Зберегти як»; у тестах чекаємо звичайне завантаження,
+  // а саме вікно перевіряємо окремо, підмінивши його
+  if (!plainDownloads.has(page)) {
+    plainDownloads.add(page);
+    await page.addInitScript(() => { delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker; });
+  }
   await page.goto(url);
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
 }

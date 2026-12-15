@@ -2,7 +2,7 @@
 // і ліворуч (бік зберігається в моделі), нащадки — далі від центру.
 // Ті самі розміри й рядки використовують і SVG, і PNG.
 
-import { isSide, defaultBold, countNodes, visibleAncestor, walk, frameMembers, PALETTE, type MapNode, type Side, type TextFormat, type LinkDir } from './model';
+import { isSide, defaultBold, countNodes, visibleAncestor, walk, frameMembers, PALETTE, type MapNode, type Side, type TextFormat, type LinkDir, type LinkBend } from './model';
 
 export const FONT_FAMILY = '"Noto Sans", sans-serif';
 const H_GAP = 56; // між рівнями
@@ -57,6 +57,7 @@ export interface LayoutLink {
   to: LayoutItem;
   label: string;
   dir: LinkDir | null;
+  bend: LinkBend | null;
 }
 
 export interface LayoutEdge {
@@ -342,7 +343,7 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
       const from = shown(n.id);
       const to = shown(l.to);
       if (!from || !to || from === to) continue;
-      links.push({ fromId: n.id, toId: l.to, from, to, label: l.label ?? '', dir: l.dir ?? null });
+      links.push({ fromId: n.id, toId: l.to, from, to, label: l.label ?? '', dir: l.dir ?? null, bend: l.bend ?? null });
     }
   });
 
@@ -360,7 +361,7 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
   }
   for (const b of boxes) grow(b.x, b.y - (b.label ? 11 : 0), b.x + Math.max(b.w, b.label.length * 8 + 40), b.y + b.h);
   for (const l of links) {
-    const g = linkPath(l.from, l.to);
+    const g = linkPath(l.from, l.to, l.bend);
     grow(g.lx - 40, g.ly - 14, g.lx + 40, g.ly + 14);
     grow(Math.min(g.x1, g.cx, g.x2), Math.min(g.y1, g.cy, g.y2), Math.max(g.x1, g.cx, g.x2), Math.max(g.y1, g.cy, g.y2));
   }
@@ -371,14 +372,16 @@ export function layoutMap(root: MapNode, { expandAll = false } = {}): MapLayout 
  * Стрілка: дуга між краями вузлів (вигин — щоб не йти по лініях гілок).
  * lx, ly — середина дуги (там підпис), angle — напрям наконечника.
  */
-export function linkPath(from: LayoutItem, to: LayoutItem) {
+export function linkPath(from: LayoutItem, to: LayoutItem, bend: LinkBend | null = null) {
   const ax = from.x + from.w / 2; const ay = from.y + from.h / 2;
   const bx = to.x + to.w / 2; const by = to.y + to.h / 2;
   const dx = bx - ax; const dy = by - ay;
   const len = Math.hypot(dx, dy) || 1;
-  const bend = Math.min(90, len * 0.25);
-  const cx = (ax + bx) / 2 - (dy / len) * bend;
-  const cy = (ay + by) / 2 + (dx / len) * bend;
+  // вигнуту вручну стрілку рахуємо від центрів, щоб форма йшла слідом за вузлами
+  const t = bend ? bend.t * len : 0;
+  const n = bend ? bend.n * len : Math.min(90, len * 0.25);
+  const cx = (ax + bx) / 2 + (dx / len) * t - (dy / len) * n;
+  const cy = (ay + by) / 2 + (dy / len) * t + (dx / len) * n;
   // точка на краю вузла в напрямку до контрольної точки
   const edge = (it: LayoutItem, ox: number, oy: number) => {
     const ux = ox - (it.x + it.w / 2); const uy = oy - (it.y + it.h / 2);
@@ -391,6 +394,26 @@ export function linkPath(from: LayoutItem, to: LayoutItem) {
   const ly = 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y;
   const angle = Math.atan2(p2.y - cy, p2.x - cx);
   return { x1: p1.x, y1: p1.y, cx, cy, x2: p2.x, y2: p2.y, lx, ly, angle, d: `M${p1.x} ${p1.y} Q${cx} ${cy} ${p2.x} ${p2.y}` };
+}
+
+/**
+ * Вигин, за якого середина дуги пройде через точку (px, py) карти — туди, куди її перетягнули.
+ * Середина квадратичної кривої — це (p1 + 2c + p2) / 4; кінці беремо з поточної дуги.
+ */
+export function bendThrough(from: LayoutItem, to: LayoutItem, bend: LinkBend | null, px: number, py: number): LinkBend {
+  const ax = from.x + from.w / 2; const ay = from.y + from.h / 2;
+  const bx = to.x + to.w / 2; const by = to.y + to.h / 2;
+  const dx = bx - ax; const dy = by - ay;
+  const len = Math.hypot(dx, dy) || 1;
+  let out = bend ?? { t: 0, n: 0 };
+  // кінці залежать від вершини, тож уточнюємо кілька разів
+  for (let k = 0; k < 4; k += 1) {
+    const g = linkPath(from, to, k ? out : bend);
+    const ox = 2 * px - (g.x1 + g.x2) / 2 - (ax + bx) / 2;
+    const oy = 2 * py - (g.y1 + g.y2) / 2 - (ay + by) / 2;
+    out = { t: (ox * dx + oy * dy) / len / len, n: (oy * dx - ox * dy) / len / len };
+  }
+  return out;
 }
 
 /** Лінія гілки: колір гілки, товща ближче до центру. */

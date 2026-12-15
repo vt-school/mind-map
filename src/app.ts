@@ -3,11 +3,11 @@ import {
   PALETTE, createMap, findNode, addChild, addSibling, removeNode,
   setText, setColor, setFormat, sanitize, countNodes, defaultBold, walk,
   toggleCollapsed, isInside, visibleAncestor, moveNode, shiftNode, offsetNode, hasOffsets, clearOffsets,
-  addFree, toggleBoxed, frameMembers, frameForSelection, setFrame, setBoxLabel, setSignature, addLink, setLinkLabel, removeLink, setLinkDir, canCollapse, MAX_LABEL, MAX_BOX_LABEL,
-  type MapNode, type DropPosition, type Side, type LinkDir,
+  addFree, toggleBoxed, frameMembers, frameForSelection, setFrame, setBoxLabel, setSignature, addLink, setLinkLabel, removeLink, setLinkDir, setLinkBend, canCollapse, MAX_LABEL, MAX_BOX_LABEL,
+  type MapNode, type DropPosition, type Side, type LinkDir, type LinkBend,
 } from './model';
 import {
-  layoutMap, edgePath, edgeStyle, linkPath, foldCenter, FOLD_R, loadFonts, fontsReady, usesItalic,
+  layoutMap, edgePath, edgeStyle, linkPath, bendThrough, foldCenter, FOLD_R, loadFonts, fontsReady, usesItalic,
   type MapLayout, type LayoutItem,
 } from './layout';
 import {
@@ -266,7 +266,7 @@ function renderLinks(): void {
   const lines: SVGElement[] = [];
   const labels: SVGElement[] = [];
   for (const l of state.layout.links) {
-    const p = linkPath(l.from, l.to);
+    const p = linkPath(l.from, l.to, l.bend);
     const key = l.fromId + '|' + l.toId;
     const name = linkName(l.fromId, l.toId) + (l.label ? ` (${l.label})` : '');
     const on = state.item?.kind === 'link' && state.item.from === l.fromId && state.item.to === l.toId;
@@ -276,8 +276,15 @@ function renderLinks(): void {
     if (l.dir === 'back' || l.dir === 'both') line.setAttribute('marker-start', 'url(#arrow-head)');
     lines.push(line);
     // широка невидима смуга — щоб у стрілку легко влучити пальцем
-    const hit = svgEl('path', { class: 'link-hit', d: p.d, 'data-link': key, role: 'button', 'aria-label': name });
+    const hit = svgEl('path', { class: 'link-hit' + (on ? ' selected' : ''), d: p.d, 'data-link': key, role: 'button', 'aria-label': name });
     lines.push(hit);
+    // у вибраної стрілки — кружечок посередині: потягнути, щоб вигнути чи пересунути дугу
+    if (on && !l.label) {
+      const g = svgEl('g', { class: 'link-grip', 'data-link': key });
+      g.append(svgEl('circle', { class: 'link-handle-hit', cx: p.lx, cy: p.ly, r: 18 }));
+      g.append(svgEl('circle', { class: 'link-handle', cx: p.lx, cy: p.ly, r: 7 }));
+      labels.push(g);
+    }
     if (l.label) {
       const g = svgEl('g', { class: 'link-label' + (on ? ' selected' : ''), 'data-link': key });
       const w = Math.max(24, l.label.length * 7.6 + 14);
@@ -784,7 +791,7 @@ function itemAnchor(it: Item): Point | null {
   }
   const l = state.layout.links.find((o) => o.fromId === it.from && o.toId === it.to);
   if (!l) return null;
-  const p = linkPath(l.from, l.to);
+  const p = linkPath(l.from, l.to, l.bend);
   return { x: x + p.lx * k, y: y + p.ly * k };
 }
 
@@ -874,11 +881,12 @@ for (const b of itemTools.querySelectorAll<HTMLButtonElement>('[data-dir]')) {
 // Меню стрілки чи рамки: на компʼютері — під підписом, на телефоні — нижня панель.
 function placeItemTools(): void {
   const it = state.item;
-  itemTools.hidden = !it || state.labelEdit || gesture?.type === 'drag';
+  itemTools.hidden = !it || state.labelEdit || gesture?.type === 'drag' || gesture?.type === 'bend';
   if (!it || itemTools.hidden) return;
   const isLink = it.kind === 'link';
   itemTools.setAttribute('aria-label', isLink ? 'Дії зі стрілкою' : 'Дії з рамкою');
   $('link-dirs').hidden = !isLink;
+  button('link-unbend').hidden = !linkBend(it);
   const del = button('item-delete');
   del.setAttribute('aria-label', isLink ? 'Видалити стрілку' : 'Прибрати рамку');
   del.title = isLink ? 'Видалити стрілку (Delete)' : 'Прибрати рамку (Delete)';
@@ -972,8 +980,7 @@ function doShift(delta: -1 | 1): void {
 async function doPng(): Promise<void> {
   finishEdit(true);
   try {
-    await downloadPng(state.root, document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
-    toast('Зображення збережено');
+    if (await downloadPng(state.root, document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')) toast('Зображення збережено');
   } catch (err) {
     console.error(err);
     toast('Не вдалося створити зображення');
@@ -991,11 +998,20 @@ function zoomAt(factor: number, sx: number, sy: number): void {
   applyView();
 }
 
+/** Видима частина полотна без нижніх панелей (так само рахує «Показати всю карту»). */
+function viewArea(): { w: number; h: number } {
+  return { w: stage.clientWidth, h: stage.clientHeight - (isNarrow() ? 170 : 72) };
+}
+
+function viewCenter(): Point {
+  const { w, h } = viewArea();
+  return { x: w / 2, y: h / 2 };
+}
+
 function fitView(): void {
   const b = state.layout.bounds;
   const pad = 32;
-  const availW = stage.clientWidth;
-  const availH = stage.clientHeight - (isNarrow() ? 170 : 72);
+  const { w: availW, h: availH } = viewArea();
   const k = Math.min(1.25, Math.max(MIN_ZOOM, Math.min((availW - pad * 2) / b.w, (availH - pad * 2) / b.h)));
   state.view = {
     k,
@@ -1013,6 +1029,7 @@ type Gesture =
     linkKey: string | null; frameId: string | null; touch: boolean; multi: boolean;
   }
   | { type: 'drag'; start: Point; last: Point; nodeId: string; target: DropTarget | null }
+  | { type: 'bend'; from: string; to: string; bend: LinkBend | null }
   | { type: 'pinch'; dist: number }
   | { type: 'pan-after-pinch' };
 
@@ -1052,6 +1069,7 @@ svg.addEventListener('pointerdown', (e) => {
     }
   } else if (pointers.size === 2) {
     if (gesture?.type === 'drag') cancelDrag();
+    if (gesture?.type === 'bend') finishBend(false);
     const [a, b] = [...pointers.values()];
     gesture = { type: 'pinch', dist: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
   }
@@ -1071,6 +1089,7 @@ svg.addEventListener('pointermove', (e) => {
   }
   if (gesture.type === 'pan-after-pinch') return;
   if (gesture.type === 'drag') { moveDrag(p); return; }
+  if (gesture.type === 'bend') { moveBend(p); return; }
   if (gesture.type === 'tap' && Math.hypot(p.x - gesture.start.x, p.y - gesture.start.y) > 6) {
     clearTimeout(holdTimer);
     const { nodeId } = gesture;
@@ -1079,6 +1098,16 @@ svg.addEventListener('pointermove', (e) => {
       startDrag(nodeId, gesture.start);
       moveDrag(p);
       return;
+    }
+    // стрілку тягнуть за лінію: мишею — одразу, пальцем — вибрану (інакше це прокрутка полотна)
+    const { linkKey } = gesture;
+    if (linkKey && !state.linking && !state.group && !state.editing) {
+      const [from, to] = linkKey.split('|');
+      if (!gesture.touch || sameItem(state.item, { kind: 'link', from, to })) {
+        startBend(from, to);
+        moveBend(p);
+        return;
+      }
     }
     gesture.type = 'pan';
     svg.classList.add('panning');
@@ -1098,6 +1127,8 @@ function endPointer(e: PointerEvent): void {
   svg.classList.remove('panning');
   if (gesture?.type === 'drag') {
     if (e.type === 'pointerup') finishDrag(); else cancelDrag();
+  } else if (gesture?.type === 'bend') {
+    finishBend(e.type === 'pointerup');
   } else if (gesture?.type === 'tap' && e.type === 'pointerup') {
     if (gesture.foldId) doToggleFold(gesture.foldId);
     else if (state.group) {
@@ -1173,8 +1204,8 @@ function moveDrag(p: Point): void {
   // і стрілки, що починаються чи закінчуються в гілці
   for (const l of state.layout.links) {
     if (!inside(l.from.node.id) && !inside(l.to.node.id)) continue;
-    const before = linkPath(l.from, l.to);
-    const after = linkPath(moved(l.from), moved(l.to));
+    const before = linkPath(l.from, l.to, l.bend);
+    const after = linkPath(moved(l.from), moved(l.to), l.bend);
     for (const el of linksG.querySelectorAll(`[data-link="${l.fromId}|${l.toId}"]`)) el.setAttribute('d', after.d);
     linkLabelsG.querySelector(`[data-link="${l.fromId}|${l.toId}"]`)
       ?.setAttribute('transform', `translate(${after.lx - before.lx} ${after.ly - before.ly})`);
@@ -1229,6 +1260,54 @@ function finishDrag(): void {
   ensureVisible(id);
 }
 
+// ---------- перетягування стрілки ----------
+// Кінці лишаються на вузлах, а середина дуги йде за пальцем чи мишею.
+
+function startBend(from: string, to: string): void {
+  finishLabelEdit(true);
+  const l = state.layout.links.find((o) => o.fromId === from && o.toId === to);
+  if (!l) return;
+  if (!sameItem(state.item, { kind: 'link', from, to })) { state.item = { kind: 'link', from, to }; state.selected = null; render(); }
+  gesture = { type: 'bend', from, to, bend: l.bend };
+  svg.classList.add('bending');
+  placeItemTools();
+}
+
+function moveBend(p: Point): void {
+  if (gesture?.type !== 'bend') return;
+  const { from, to } = gesture;
+  const l = state.layout.links.find((o) => o.fromId === from && o.toId === to);
+  if (!l) return;
+  const m = toMap(p);
+  const bend = bendThrough(l.from, l.to, gesture.bend, m.x, m.y);
+  gesture.bend = bend;
+  const before = linkPath(l.from, l.to, l.bend);
+  const after = linkPath(l.from, l.to, bend);
+  const key = `${from}|${to}`;
+  for (const el of linksG.querySelectorAll(`[data-link="${key}"]`)) el.setAttribute('d', after.d);
+  linkLabelsG.querySelector(`[data-link="${key}"]`)
+    ?.setAttribute('transform', `translate(${after.lx - before.lx} ${after.ly - before.ly})`);
+}
+
+function finishBend(commit: boolean): void {
+  if (gesture?.type !== 'bend') return;
+  const { from, to, bend } = gesture;
+  gesture = null;
+  svg.classList.remove('bending');
+  if (!commit || !bend || !tryChange((root) => { setLinkBend(root, from, to, bend); return true; })) render();
+}
+
+function unbendItem(): void {
+  const it = state.item;
+  if (it?.kind !== 'link' || !linkBend(it)) return;
+  change(() => setLinkBend(state.root, it.from, it.to, null));
+}
+
+function linkBend(it: Item): LinkBend | null {
+  if (it.kind !== 'link') return null;
+  return findNode(state.root, it.from)?.links?.find((l) => l.to === it.to)?.bend ?? null;
+}
+
 // Дотик до виділеного вузла — редагування; до іншого — виділення.
 // Тож подвійний клік чи дотик теж відкриває редагування.
 let lastEmptyTap = { time: 0, x: 0, y: 0 };
@@ -1259,11 +1338,15 @@ function onTap(nodeId: string | null, at: Point): void {
 
 svg.addEventListener('wheel', (e) => {
   e.preventDefault();
-  const p = pointFromEvent(e);
   const mouseWheel = e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY));
   if (e.ctrlKey || mouseWheel) {
-    const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015) * (e.deltaMode ? 30 : 1));
-    zoomAt(factor, p.x, p.y);
+    // колесо миші (і з Ctrl) — дрібні кроки, близько 10 % за клацання;
+    // щипок на тачпаді приходить як Ctrl + малі дробові зсуви — йому потрібна більша чутливість
+    const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+    const step = Math.max(-100, Math.min(100, px)) * (mouseWheel ? 0.001 : 0.01);
+    // масштабуємо відносно середини видимої частини: карта лишається по центру
+    const z = viewCenter();
+    zoomAt(Math.exp(-step), z.x, z.y);
   } else {
     // двопальцеве гортання на тачпаді — рух полотна
     state.view.x -= e.deltaX;
@@ -1332,6 +1415,13 @@ document.addEventListener('keydown', (e) => {
 
   if (state.linking && e.key === 'Escape') { e.preventDefault(); cancelLinking(); return; }
   if (state.group && e.key === 'Escape') { e.preventDefault(); cancelGroup(); return; }
+  // Delete працює й тоді, коли фокус лишився на кнопці панелі (після кліку по ній), — аби не в полі для тексту
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
+    || (e.target instanceof HTMLElement && e.target.isContentEditable);
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !mod && !e.altKey && !typing && e.target !== svg) {
+    if (state.item) { e.preventDefault(); deleteItem(); return; }
+    if (state.selected && !state.editing && !state.linking && !state.group) { e.preventDefault(); doDelete(); svg.focus({ preventScroll: true }); return; }
+  }
   if (state.item && e.target === svg) {
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteItem(); return; }
     if (e.key === 'Escape') { e.preventDefault(); selectItem(null); return; }
@@ -1401,7 +1491,7 @@ PALETTE.forEach((c, i) => {
   swatches.append(b);
 });
 
-const centerZoom = (factor: number) => () => zoomAt(factor, stage.clientWidth / 2, stage.clientHeight / 2);
+const centerZoom = (factor: number) => () => { const z = viewCenter(); zoomAt(factor, z.x, z.y); };
 const actions: Record<string, () => void> = {
   'add-child': doAddChild,
   'add-sibling': doAddSibling,
@@ -1419,6 +1509,7 @@ const actions: Record<string, () => void> = {
   'link-cancel': cancelLinking,
   'item-label': startLabelEdit,
   'item-delete': deleteItem,
+  'link-unbend': unbendItem,
   'group-frame': finishGroup,
   'group-cancel': cancelGroup,
   'toggle-box': doToggleBox,

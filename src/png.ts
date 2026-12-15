@@ -63,7 +63,7 @@ export async function renderPng(root: MapNode, { scale = 2, theme = 'light' as P
 
   const labels: { text: string; x: number; y: number }[] = [];
   for (const l of links) {
-    const p = linkPath(l.from, l.to);
+    const p = linkPath(l.from, l.to, l.bend);
     g.strokeStyle = c.link;
     g.fillStyle = c.link;
     g.lineWidth = 2;
@@ -162,14 +162,43 @@ export function fileName(root: MapNode): string {
   return (base || 'Карта знань') + (sign ? ' — ' + sign : '') + '.png';
 }
 
-export async function downloadPng(root: MapNode, theme: PngTheme = 'light'): Promise<void> {
+interface SaveHandle { createWritable(): Promise<{ write(data: Blob): Promise<void>; close(): Promise<void> }> }
+type SavePicker = (options: {
+  suggestedName: string; types: { description: string; accept: Record<string, string[]> }[];
+}) => Promise<SaveHandle>;
+
+/**
+ * Зберегти PNG. Де браузер уміє (Chrome, Edge на комп'ютері) — у вікні «Зберегти як»
+ * з вибором теки й назви; деінде — звичайне завантаження (місце обирають у налаштуваннях браузера).
+ * false — користувач закрив вікно вибору, нічого не збережено.
+ */
+export async function downloadPng(root: MapNode, theme: PngTheme = 'light'): Promise<boolean> {
+  const name = fileName(root);
+  const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+  let handle: SaveHandle | null = null;
+  if (picker) {
+    try {
+      // вікно відкриваємо одразу, поки діє натискання кнопки, а малюємо потім
+      handle = await picker.call(window, { suggestedName: name, types: [{ description: 'Зображення PNG', accept: { 'image/png': ['.png'] } }] });
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return false;
+      // вікно недоступне (напр., у вбудованому фреймі) — завантажимо звичайно
+    }
+  }
   const { blob } = await renderPng(root, { theme });
+  if (handle) {
+    const out = await handle.createWritable();
+    await out.write(blob);
+    await out.close();
+    return true;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = fileName(root);
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return true;
 }
